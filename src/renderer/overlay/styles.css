@@ -366,3 +366,51 @@ textarea {
   color: var(--text-dim);
   font-size: 11px;
 }
+
+.hint.error {
+  color: var(--danger);
+}
+
+.grow-select {
+  flex: 1;
+  min-width: 120px;
+}
+
+.event-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.event-list li {
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: var(--glass-highlight);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.event-list li.now {
+  border-color: var(--accent);
+}
+
+.event-list .event-title {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.event-list .event-meta {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.event-list .toolbar button {
+  padding: 4px 8px;
+  font-size: 11px;
+}

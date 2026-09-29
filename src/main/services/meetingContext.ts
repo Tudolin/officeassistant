@@ -12,7 +12,16 @@ const empty: MeetingContext = {
   likelyQuestions: '',
   glossary: '',
   answerLanguage: 'auto',
+  reference: '',
+  sourceNote: '',
 };
+
+/**
+ * The briefing is re-sent as --system-prompt on every live call, and a Windows
+ * command line tops out at 32,767 chars - so the linked study material gets a
+ * hard ceiling well under that (it also keeps Haiku's time-to-first-token low).
+ */
+const MAX_REFERENCE_IN_PROMPT = 14_000;
 
 function filePath(): string {
   return path.join(getDataDir(), 'meeting-context.json');
@@ -32,7 +41,9 @@ export function saveContext(context: MeetingContext): void {
 }
 
 function hasContent(context: MeetingContext): boolean {
-  return Object.entries(context).some(([key, value]) => key !== 'answerLanguage' && String(value).trim().length > 0);
+  return Object.entries(context).some(
+    ([key, value]) => key !== 'answerLanguage' && key !== 'sourceNote' && String(value).trim().length > 0
+  );
 }
 
 /**
@@ -73,6 +84,13 @@ export function buildSystemPrompt(): string {
     if (context.glossary.trim()) {
       lines.push(
         `Names, acronyms and jargon in play (the speech-to-text often mangles these - map near-misses back to them): ${context.glossary.trim()}`
+      );
+    }
+    if (context.reference.trim()) {
+      lines.push(
+        '',
+        "REFERENCE MATERIAL (the user's own notes - prefer these facts, architectures and stories over generic answers):",
+        context.reference.trim().slice(0, MAX_REFERENCE_IN_PROMPT)
       );
     }
   }

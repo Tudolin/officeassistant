@@ -5,9 +5,12 @@ import type {
   AssistantMessage,
   AssistantStreamEvent,
   AudioHeartbeat,
+  CalendarEvent,
   DiagnosticEvent,
   MeetingContext,
   MeetingSession,
+  ObsidianContextNote,
+  ObsidianResult,
   OverlayPositionPreset,
   PoppablePanelId,
   TeleprompterScript,
@@ -79,6 +82,27 @@ const api = {
     exportMarkdown: () => ipcRenderer.invoke(IPC.sessionExport) as Promise<string>,
     onNotesUpdate: (cb: (notes: string) => void) => on<string>(IPC.notesEvent, cb),
     onReset: (cb: (session: MeetingSession) => void) => on<MeetingSession>(IPC.sessionResetEvent, cb),
+  },
+  obsidian: {
+    setup: () => ipcRenderer.invoke(IPC.obsidianSetup) as Promise<ObsidianResult>,
+    listContexts: () =>
+      ipcRenderer.invoke(IPC.obsidianListContexts) as Promise<ObsidianResult & { notes?: ObsidianContextNote[] }>,
+    loadContext: (path: string) =>
+      ipcRenderer.invoke(IPC.obsidianLoadContext, path) as Promise<
+        ObsidianResult & { context?: MeetingContext; linkedNotes?: number }
+      >,
+    exportMeeting: () => ipcRenderer.invoke(IPC.obsidianExportMeeting) as Promise<ObsidianResult>,
+    /** Long-running (up to a few minutes): Claude grades the whole meeting. */
+    reviewMeeting: () => ipcRenderer.invoke(IPC.obsidianReviewMeeting) as Promise<ObsidianResult & { review?: string }>,
+    open: (path?: string) => ipcRenderer.invoke(IPC.obsidianOpen, path) as Promise<ObsidianResult>,
+  },
+  calendar: {
+    upcoming: (force = false) =>
+      ipcRenderer.invoke(IPC.calendarUpcoming, force) as Promise<{ events: CalendarEvent[]; errors: string[] }>,
+    prepare: (event: CalendarEvent) => ipcRenderer.invoke(IPC.calendarPrepare, event) as Promise<ObsidianResult>,
+    startMeeting: (event: CalendarEvent) =>
+      ipcRenderer.invoke(IPC.calendarStartMeeting, event) as Promise<ObsidianResult>,
+    join: (url: string) => ipcRenderer.invoke(IPC.calendarJoin, url) as Promise<void>,
   },
   settings: {
     get: () => ipcRenderer.invoke(IPC.settingsGet) as Promise<AppSettings>,

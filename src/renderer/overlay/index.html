@@ -99,8 +99,11 @@
         <section class="panel" data-panel="notes">
           <div class="toolbar">
             <button id="btnNewMeeting" class="secondary-btn">Nova reunião</button>
-            <button id="btnExport" class="secondary-btn">Exportar .md</button>
+            <button id="btnExport" class="secondary-btn">Copiar .md</button>
+            <button id="btnObsExport" class="secondary-btn">Salvar no Obsidian</button>
+            <button id="btnReview" class="primary-btn" title="O Claude lê a transcrição inteira e avalia suas respostas">Avaliar minhas respostas</button>
           </div>
+          <p class="hint" id="notesHint"></p>
           <textarea id="notesEdit" class="script-edit" placeholder="Anotações da reunião..."></textarea>
         </section>
 
@@ -110,6 +113,23 @@
             primeira pergunta) e o vocabulário também é enviado ao whisper, que passa a acertar nomes e siglas.
           </p>
           <div class="settings-form">
+            <h3>Agenda</h3>
+            <div class="toolbar">
+              <button id="btnCalRefresh" class="secondary-btn">↻ Atualizar agenda</button>
+            </div>
+            <ul id="calendarList" class="event-list"></ul>
+            <p class="hint" id="calendarHint"></p>
+
+            <h3>Obsidian</h3>
+            <div class="toolbar">
+              <select id="obsContextSelect" class="grow-select"></select>
+              <button id="btnObsLoad" class="primary-btn">Carregar</button>
+              <button id="btnObsRefresh" class="secondary-btn" title="Recarregar lista de notas">↻</button>
+              <button id="btnObsOpenNote" class="secondary-btn" title="Abrir a nota no Obsidian">Abrir</button>
+            </div>
+            <p class="hint" id="obsContextHint"></p>
+
+            <h3>Briefing</h3>
             <label>Empresa / cliente<input id="ctxCompany" type="text" placeholder="ex: Acme Tecnologia" /></label>
             <label>Seu papel nesta reunião<input id="ctxRole" type="text" placeholder="ex: candidato a dev backend sênior" /></label>
             <label>Objetivo da reunião<input id="ctxGoal" type="text" placeholder="ex: entrevista técnica sobre Node e AWS" /></label>
@@ -181,6 +201,29 @@
               <span>Responder perguntas antes de eu pedir</span>
             </label>
             <label>Pasta de dados (transcrições/notas)<input id="cfgDataDir" type="text" /></label>
+
+            <h3>Obsidian</h3>
+            <label>Pasta do vault<input id="cfgObsidianVault" type="text" placeholder="C:\\Users\\voce\\Documents\\MeuVault" /></label>
+            <label>Pasta do app dentro do vault<input id="cfgObsidianFolder" type="text" placeholder="Meeting Copilot" /></label>
+            <label class="switch">
+              <input type="checkbox" id="cfgObsidianAutoExport" />
+              <span>Salvar a reunião no Obsidian ao clicar em "Nova reunião"</span>
+            </label>
+            <label>Modelo da avaliação pós-reunião<input id="cfgReviewModel" type="text" placeholder="sonnet" /></label>
+            <p class="hint">Contextos ficam em &lt;pasta&gt;/Contextos (há um modelo lá), reuniões em &lt;pasta&gt;/Reuniões e um painel Dataview em &lt;pasta&gt;/Painel.</p>
+            <div class="toolbar">
+              <button id="btnObsSetup" class="secondary-btn">Criar estrutura no vault</button>
+              <button id="btnObsOpenDashboard" class="secondary-btn">Abrir painel no Obsidian</button>
+            </div>
+
+            <h3>Agendas (Outlook / Gmail)</h3>
+            <label>Links iCal (.ics), um por linha
+              <textarea id="cfgCalendarUrls" rows="3" placeholder="https://outlook.office365.com/owa/calendar/.../calendar.ics&#10;https://calendar.google.com/calendar/ical/.../basic.ics"></textarea>
+            </label>
+            <p class="hint">
+              Outlook: Configurações > Calendário > Calendários compartilhados > Publicar um calendário > link ICS.
+              Google: Configurações do calendário > "Endereço secreto no formato iCal". Somente leitura; o link fica só neste computador.
+            </p>
 
             <h3>Layout do overlay</h3>
             <label>Posição
