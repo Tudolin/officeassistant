@@ -41,11 +41,22 @@
           <button class="tab" data-panel="notes">Notas</button>
           <button class="pop-btn" data-panel="notes" title="Destacar em janela própria">⇱</button>
         </div>
+        <div class="tab-wrap" data-panel="context">
+          <button class="tab" data-panel="context">Contexto</button>
+          <button class="pop-btn" data-panel="context" title="Destacar em janela própria">⇱</button>
+        </div>
         <button class="tab" data-panel="settings">⚙</button>
       </nav>
 
       <main id="panels" class="panels">
         <section class="panel active" data-panel="assistant">
+          <div class="toolbar">
+            <label class="switch">
+              <input type="checkbox" id="toggleAutoAnswer" />
+              <span>Responder antes de eu pedir (Ctrl+Shift+J)</span>
+            </label>
+            <span class="hint" id="assistantLatency"></span>
+          </div>
           <div id="assistantLog" class="scroll-log"></div>
           <div class="input-row">
             <input id="assistantInput" type="text" placeholder="Pergunte algo ao Claude..." />
@@ -93,6 +104,37 @@
           <textarea id="notesEdit" class="script-edit" placeholder="Anotações da reunião..."></textarea>
         </section>
 
+        <section class="panel" data-panel="context">
+          <p class="hint">
+            Preenchido antes da reunião, isso vai no prompt de sistema do assistente (ele já sabe de tudo isso antes da
+            primeira pergunta) e o vocabulário também é enviado ao whisper, que passa a acertar nomes e siglas.
+          </p>
+          <div class="settings-form">
+            <label>Empresa / cliente<input id="ctxCompany" type="text" placeholder="ex: Acme Tecnologia" /></label>
+            <label>Seu papel nesta reunião<input id="ctxRole" type="text" placeholder="ex: candidato a dev backend sênior" /></label>
+            <label>Objetivo da reunião<input id="ctxGoal" type="text" placeholder="ex: entrevista técnica sobre Node e AWS" /></label>
+            <label>Participantes<input id="ctxParticipants" type="text" placeholder="ex: Ana (tech lead), Bruno (RH)" /></label>
+            <label>Contexto / histórico
+              <textarea id="ctxBackground" rows="4" placeholder="Produto, stack, números, o que já foi conversado antes..."></textarea>
+            </label>
+            <label>Perguntas provaveis (uma por linha)
+              <textarea id="ctxLikelyQuestions" rows="4" placeholder="Como você lidaria com fila de mensagens?&#10;Qual sua experiência com Kubernetes?"></textarea>
+            </label>
+            <label>Nomes, siglas e jargão
+              <textarea id="ctxGlossary" rows="3" placeholder="Acme, OneFlow, gRPC, SLA, NF-e, Kubernetes"></textarea>
+            </label>
+            <label>Idioma das respostas
+              <select id="ctxAnswerLanguage">
+                <option value="auto">Mesmo idioma da pergunta</option>
+                <option value="pt">Sempre português</option>
+                <option value="en">Sempre inglês</option>
+              </select>
+            </label>
+            <button id="btnSaveContext" class="primary-btn">Salvar contexto</button>
+            <p class="hint" id="contextSavedHint"></p>
+          </div>
+        </section>
+
         <section class="panel" data-panel="settings">
           <div class="settings-form" id="settingsForm">
             <h3>Claude</h3>
@@ -117,6 +159,27 @@
               </select>
             </label>
             <label class="switch"><input type="checkbox" id="cfgKeepAudio" /><span>Manter arquivos de áudio (debug)</span></label>
+
+            <h3>Latência</h3>
+            <label class="switch">
+              <input type="checkbox" id="cfgWhisperServer" />
+              <span>Manter modelo whisper carregado (whisper-server)</span>
+            </label>
+            <p class="hint">Evita recarregar o modelo a cada trecho de fala: ~1,5s → ~0,5s por trecho. Cai automaticamente para o whisper-cli se o binário do servidor não existir.</p>
+            <label class="switch">
+              <input type="checkbox" id="cfgFastWhisper" />
+              <span>Decodificação rápida (greedy)</span>
+            </label>
+            <p class="hint">Sem beam search e sem re-decodificar trechos duvidosos. Bem mais rápido; um pouco menos preciso em áudio ruim.</p>
+            <label class="switch">
+              <input type="checkbox" id="cfgFastClaude" />
+              <span>Inicialização enxuta do Claude CLI</span>
+            </label>
+            <p class="hint">Sem CLAUDE.md, skills, plugins, hooks, MCP nem histórico em disco, e sem "pensar" antes de responder. Seu login continua igual.</p>
+            <label class="switch">
+              <input type="checkbox" id="cfgAutoAnswer" />
+              <span>Responder perguntas antes de eu pedir</span>
+            </label>
             <label>Pasta de dados (transcrições/notas)<input id="cfgDataDir" type="text" /></label>
 
             <h3>Layout do overlay</h3>
@@ -141,6 +204,7 @@
               <label class="switch"><input type="checkbox" id="cfgPanelTranslation" /><span>Tradução</span></label>
               <label class="switch"><input type="checkbox" id="cfgPanelTeleprompter" /><span>Roteiro</span></label>
               <label class="switch"><input type="checkbox" id="cfgPanelNotes" /><span>Notas</span></label>
+              <label class="switch"><input type="checkbox" id="cfgPanelContext" /><span>Contexto</span></label>
             </div>
 
             <button id="btnSaveSettings" class="primary-btn">Salvar</button>

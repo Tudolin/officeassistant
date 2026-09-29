@@ -1,4 +1,14 @@
 import type { AudioCaptureApi } from '../../preload/audioCapturePreload';
+import {
+  closeSegment,
+  createSegmenter,
+  float32ToInt16,
+  FRAME_SAMPLES,
+  pushFrame,
+  SAMPLE_RATE,
+  type Segment,
+  type Segmenter,
+} from './segmenter';
 
 declare global {
   interface Window {
@@ -6,18 +16,13 @@ declare global {
   }
 }
 
-const SAMPLE_RATE = 16_000;
-const CHUNK_SECONDS = 6;
-const CHUNK_SAMPLES = SAMPLE_RATE * CHUNK_SECONDS;
-
 interface Pipeline {
   speaker: 'you' | 'others';
   context: AudioContext;
   processor: ScriptProcessorNode;
   source: MediaStreamAudioSourceNode;
   stream: MediaStream;
-  buffered: Float32Array[];
-  bufferedLength: number;
+  segmenter: Segmenter;
 }
 
 let pipelines: Pipeline[] = [];
@@ -28,46 +33,29 @@ let pipelines: Pipeline[] = [];
 // Keeping it playing in a hidden <video> sink avoids that.
 let systemVideoSink: HTMLVideoElement | null = null;
 
-function float32ToInt16(input: Float32Array): Int16Array {
-  const out = new Int16Array(input.length);
-  for (let i = 0; i < input.length; i++) {
-    const s = Math.max(-1, Math.min(1, input[i]));
-    out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-  }
-  return out;
-}
-
-function flush(pipeline: Pipeline): void {
-  if (pipeline.bufferedLength === 0) return;
-  const merged = new Float32Array(pipeline.bufferedLength);
-  let offset = 0;
-  for (const chunk of pipeline.buffered) {
-    merged.set(chunk, offset);
-    offset += chunk.length;
-  }
-  pipeline.buffered = [];
-  pipeline.bufferedLength = 0;
-
-  const int16 = float32ToInt16(merged);
-  window.audioCapture.sendChunk(pipeline.speaker, int16.buffer);
+function send(pipeline: Pipeline, segment: Segment | null): void {
+  if (!segment) return;
+  const int16 = float32ToInt16(segment.samples);
+  // capturedAt marks the end of the captured speech, so main can report true
+  // end-to-end latency rather than just its own processing time.
+  window.audioCapture.sendChunk(pipeline.speaker, int16.buffer, {
+    capturedAt: Date.now(),
+    durationMs: segment.durationMs,
+  });
 }
 
 function attachPipeline(speaker: 'you' | 'others', stream: MediaStream): Pipeline {
   const context = new AudioContext({ sampleRate: SAMPLE_RATE });
   const source = context.createMediaStreamSource(stream);
-  const processor = context.createScriptProcessor(4096, 1, 1);
+  const processor = context.createScriptProcessor(FRAME_SAMPLES, 1, 1);
   const silentGain = context.createGain();
   silentGain.gain.value = 0;
 
-  const pipeline: Pipeline = { speaker, context, processor, source, stream, buffered: [], bufferedLength: 0 };
+  const pipeline: Pipeline = { speaker, context, processor, source, stream, segmenter: createSegmenter() };
 
   processor.onaudioprocess = (event) => {
-    const data = event.inputBuffer.getChannelData(0);
-    pipeline.buffered.push(new Float32Array(data));
-    pipeline.bufferedLength += data.length;
-    if (pipeline.bufferedLength >= CHUNK_SAMPLES) {
-      flush(pipeline);
-    }
+    const frame = new Float32Array(event.inputBuffer.getChannelData(0));
+    send(pipeline, pushFrame(pipeline.segmenter, frame));
   };
 
   source.connect(processor);
@@ -107,7 +95,11 @@ async function startCapture(): Promise<void> {
   }
 
   try {
-    const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // Chromium's own processing stays on: its noise suppression and AGC make
+    // the level-based segmentation far more reliable on a laptop mic.
+    const micStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
     pipelines.push(attachPipeline('you', micStream));
     window.audioCapture.reportDiagnostic('info', 'you', 'Captura de microfone iniciada.');
   } catch (err) {
@@ -119,7 +111,7 @@ async function startCapture(): Promise<void> {
 
 function stopCapture(): void {
   for (const pipeline of pipelines) {
-    flush(pipeline);
+    send(pipeline, closeSegment(pipeline.segmenter, true));
     pipeline.processor.disconnect();
     pipeline.source.disconnect();
     pipeline.stream.getTracks().forEach((t) => t.stop());
@@ -140,11 +132,10 @@ window.audioCapture.onStart(() => {
 window.audioCapture.onStop(() => {
   stopCapture();
 });
-// Lets the "answer the recent question" shortcut force whatever's still
-// sitting in the buffer (up to CHUNK_SECONDS worth) out for transcription
-// right away, instead of waiting for the next scheduled flush - otherwise
-// the words spoken just before the shortcut was pressed might not be
-// transcribed yet when the recent-transcript window is read.
+// Lets the "answer the recent question" shortcut force the in-progress segment
+// out for transcription immediately instead of waiting for the speaker's next
+// pause - otherwise words spoken right before the shortcut was pressed might
+// not be transcribed yet when the recent-transcript window is read.
 window.audioCapture.onFlushNow(() => {
-  for (const pipeline of pipelines) flush(pipeline);
+  for (const pipeline of pipelines) send(pipeline, closeSegment(pipeline.segmenter, true));
 });

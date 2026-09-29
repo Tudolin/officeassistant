@@ -100,6 +100,43 @@ o Meeting Copilot em vez do navegador, sem aviso nenhum).
 | `Ctrl+Shift+M` | Ligar/desligar transcrição da reunião |
 | `Ctrl+Shift+U` | Abrir o modo roteiro (teleprompter) |
 | `Ctrl+Shift+L` | Ligar/desligar tradução automática |
+| `Ctrl+Shift+J` | Ligar/desligar resposta antecipada (o app responde antes de você pedir) |
+
+## Contexto da reunião (painel "Contexto")
+
+Preencha antes da call: empresa/cliente, seu papel, objetivo, participantes,
+histórico, perguntas prováveis, vocabulário (nomes, siglas, jargão) e o
+idioma das respostas.
+
+Isso é usado em dois lugares:
+
+- **No assistente**, como prompt de sistema. Como esse texto só muda quando
+  você edita, o prefixo do prompt fica idêntico entre uma pergunta e outra,
+  o que permite reaproveitar o cache do modelo — além de o Claude já chegar
+  sabendo o contexto, sem você ter que explicar no meio da reunião.
+- **No whisper**, como vocabulário inicial. Nomes próprios e siglas
+  ("Vermilion", "dbt", "NF-e") deixam de virar a palavra comum mais
+  parecida foneticamente.
+
+## Latência: o que o app faz para ser rápido
+
+Configurável em Configurações > Latência (tudo ligado por padrão):
+
+- **Modelo whisper carregado em memória** (`whisper-server`, que vem no
+  mesmo pacote do `whisper-cli`): evita recarregar o modelo a cada trecho —
+  medido ~1,5s → ~0,55s por trecho. Se o binário do servidor não existir, o
+  app volta sozinho para o `whisper-cli`.
+- **Decodificação rápida**: sem beam search e sem re-decodificar trechos
+  duvidosos, com o contexto de áudio dimensionado ao tamanho do trecho.
+- **Corte por fala (VAD)**: o trecho fecha quando a pessoa faz uma pausa,
+  não a cada 6 segundos de relógio; silêncio nunca vira chamada ao whisper.
+- **Inicialização enxuta do Claude CLI**: sem CLAUDE.md, skills, plugins,
+  hooks, MCP nem histórico em disco, e sem "pensar" antes de responder
+  (medido: primeiro token em ~1,5s em vez de ~2,9s). Seu login continua
+  sendo o mesmo — nada disso mexe em autenticação.
+- **Resposta em streaming**: o texto aparece conforme é gerado.
+- **Resposta antecipada**: perguntas feitas pelos outros participantes já
+  começam a ser respondidas antes de você apertar o atalho.
 
 ## Bandeja do sistema
 
@@ -119,8 +156,14 @@ compartilhamento (Teams, Meet, Zoom, gravação de tela, etc.) — ela continua
 
 ## Limitações conhecidas desta primeira versão
 
-- Transcrição é por blocos de ~6s (não é streaming palavra-a-palavra); há
-  uma latência de alguns segundos.
+- A transcrição é por trecho de fala (fecha na pausa de quem fala, com um
+  teto de 8s para monólogos), não palavra a palavra: espere ~1s entre a
+  fala terminar e o texto aparecer, um pouco mais em máquinas lentas ou com
+  modelos maiores que o `base`.
+- A resposta antecipada usa heurística de texto para decidir o que é
+  pergunta, então pode deixar passar uma pergunta formulada de um jeito
+  incomum (o atalho continua funcionando normalmente) ou, de vez em quando,
+  responder algo que não era pergunta.
 - A tradução usa o Claude CLI por linha transcrita, então também tem uma
   latência de alguns segundos e depende da sua conexão/assinatura.
 - Testado apenas em Windows 10/11. `setContentProtection` e a captura de

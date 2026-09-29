@@ -2,9 +2,11 @@ import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
 import { IPC } from '../shared/ipc-channels';
 
 const api = {
-  sendChunk: (speaker: 'you' | 'others', pcm: ArrayBufferLike) => {
+  sendChunk: (speaker: 'you' | 'others', pcm: ArrayBufferLike, meta: { capturedAt: number; durationMs: number }) => {
     // structured-clone friendly: ipcRenderer will copy the ArrayBuffer to main.
-    ipcRenderer.send(IPC.audioChunk, { speaker, pcm });
+    // `capturedAt` is stamped at the end of the captured speech so main can
+    // report true end-to-end transcription latency.
+    ipcRenderer.send(IPC.audioChunk, { speaker, pcm, ...meta });
   },
   onStart: (cb: () => void) => {
     const handler = (_e: IpcRendererEvent) => cb();

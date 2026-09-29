@@ -39,13 +39,27 @@ disso no primeiro uso).
   checa se o Claude CLI está instalado/logado e se o whisper.cpp está
   configurado, com botões para instalar/baixar automaticamente o que faltar.
 - **Assistente com Claude Code**: pergunte algo e receba a resposta no
-  popup, sem sair da chamada.
+  popup, sem sair da chamada. A resposta aparece palavra a palavra enquanto
+  o Claude escreve (primeiro texto em ~1,5s), em vez de esperar o fim.
+- **Resposta antecipada (`Ctrl+Shift+J`)**: quando alguém te faz uma
+  pergunta, o app já começa a respondê-la sozinho assim que a fala é
+  transcrita. Ao apertar `Ctrl+Shift+Space` a resposta normalmente já está
+  na tela (ou já está sendo escrita), em vez de começar do zero.
+- **Contexto da reunião**: antes da call você informa empresa, seu papel,
+  objetivo, participantes, histórico, perguntas prováveis e o vocabulário
+  (nomes, siglas, jargão). Isso vira o prompt de sistema do assistente — ele
+  já sabe de tudo antes da primeira pergunta e responde mais rápido e mais
+  certo — e o vocabulário também é enviado ao whisper, que passa a acertar
+  nomes próprios e siglas em vez de chutar palavras parecidas.
 - **Print + pergunta (`Ctrl+Shift+A`)**: tira um print da tela, manda pro
   Claude e já traz a resposta/solução — ótimo para ajuda em livecoding ou
   para responder uma pergunta que apareceu no compartilhamento.
 - **Transcrição local (whisper.cpp)**: transcreve a reunião em PT/EN sem
   enviar áudio para a nuvem, separando "Você" (microfone) de "Outros"
-  (áudio do sistema).
+  (áudio do sistema). O corte é por fala, não por relógio: o trecho fecha
+  ~0,5s depois que a pessoa para de falar, o modelo fica carregado em
+  memória (whisper-server) e silêncio não vira chamada nenhuma — na prática
+  ~1s entre a fala terminar e o texto aparecer, contra ~6-12s antes.
 - **Tradução automática ao vivo**: cada linha transcrita é traduzida
   automaticamente entre PT e EN.
 - **Notas da reunião**: anote durante a call; tudo é salvo automaticamente
@@ -54,7 +68,7 @@ disso no primeiro uso).
   e deixe rolando na tela para não se perder.
 - **Layout customizável**: posição (arrastar livremente ou escolher um dos
   4 cantos) e transparência do vidro ficam salvas; cada painel (Assistente,
-  Transcrição, Tradução, Roteiro, Notas) pode ser ligado/desligado.
+  Transcrição, Tradução, Roteiro, Notas, Contexto) pode ser ligado/desligado.
 - **Idioma de transcrição por locutor**: dá pra fixar "Você" (microfone) e
   "Outros" (áudio do sistema) em idiomas diferentes — inclusive travar os
   dois em inglês, ou um em português e o outro em inglês, em vez de sempre

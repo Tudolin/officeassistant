@@ -16,6 +16,10 @@ const defaults: AppSettings = {
   translationEnabled: true,
   translationTargetPair: 'pt-en',
   keepAudioChunks: false,
+  whisperServerEnabled: true,
+  fastWhisper: true,
+  fastClaudeMode: true,
+  autoAnswerEnabled: true,
   dataDir: '',
   setupCompleted: false,
   overlayBounds: null,
@@ -27,6 +31,7 @@ const defaults: AppSettings = {
     translation: true,
     teleprompter: true,
     notes: true,
+    context: true,
   },
   poppedPanels: {},
   hotkeys: {
@@ -37,6 +42,7 @@ const defaults: AppSettings = {
     toggleTranscription: 'Control+Shift+M',
     toggleTeleprompter: 'Control+Shift+U',
     toggleTranslation: 'Control+Shift+L',
+    toggleAutoAnswer: 'Control+Shift+J',
   },
 };
 
@@ -75,7 +81,18 @@ function migrateLegacyHotkeys(): void {
 migrateLegacyHotkeys();
 
 export function getSettings(): AppSettings {
-  const settings = store.store;
+  // A settings file written by an older build is missing whatever keys were
+  // added since - including nested ones (a new panel, a new hotkey), which a
+  // plain top-level default merge would not fill in. Merging every level here
+  // keeps `settings.panels.context` / `settings.hotkeys.toggleAutoAnswer` from
+  // reading as undefined for existing users.
+  const stored = store.store;
+  const settings: AppSettings = {
+    ...defaults,
+    ...stored,
+    panels: { ...defaults.panels, ...stored.panels },
+    hotkeys: { ...defaults.hotkeys, ...stored.hotkeys },
+  };
   if (!settings.dataDir) {
     settings.dataDir = path.join(app.getPath('documents'), 'MeetingCopilot');
   }

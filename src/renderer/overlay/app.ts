@@ -2,6 +2,8 @@ import type { MeetingCopilotApi } from '../../preload/preload';
 import type {
   AppSettings,
   AssistantMessage,
+  AssistantStreamEvent,
+  MeetingContext,
   OverlayPositionPreset,
   PanelVisibility,
   PoppablePanelId,
@@ -28,7 +30,7 @@ function $<T extends HTMLElement>(id: string): T {
 // dedicated to exactly that one panel - no tab bar, always active. Otherwise
 // it's the main overlay, which owns every panel except whichever ones are
 // currently popped out elsewhere.
-const POPPABLE_PANELS: PoppablePanelId[] = ['assistant', 'transcript', 'translation', 'teleprompter', 'notes'];
+const POPPABLE_PANELS: PoppablePanelId[] = ['assistant', 'transcript', 'translation', 'teleprompter', 'notes', 'context'];
 const popParam = new URLSearchParams(location.search).get('pop') as PoppablePanelId | null;
 const isPoppedWindow = popParam !== null;
 const poppedElsewhere = new Set<PoppablePanelId>();
@@ -136,59 +138,141 @@ function initTitlebar(): void {
 }
 
 // ---------- Assistant ----------
-function appendAssistantMessage(msg: AssistantMessage): void {
-  const log = $('assistantLog');
+const MSG_PREFIX: Record<AssistantMessage['kind'], string> = {
+  question: 'Você',
+  screenshot: 'Print',
+  answer: 'Claude',
+  auto: 'Claude (antecipado)',
+  error: 'Erro',
+};
+
+// Answers arrive as a stream of deltas, so each message lives in its own element
+// that keeps growing while Claude writes. Keyed by message id so a speculative
+// answer and a user-triggered one can never overwrite each other's text.
+const streamingElements = new Map<string, HTMLElement>();
+
+function messageElement(kind: AssistantMessage['kind']): HTMLElement {
   const div = document.createElement('div');
-  div.className = `msg ${msg.kind}`;
-  const prefix = { question: 'Você', screenshot: 'Print', answer: 'Claude', error: 'Erro' }[msg.kind];
-  div.textContent = `${prefix}: ${msg.text}`;
+  div.className = `msg ${kind}`;
+  const prefix = document.createElement('span');
+  prefix.className = 'msg-prefix';
+  prefix.textContent = `${MSG_PREFIX[kind]}: `;
+  const text = document.createElement('span');
+  text.className = 'msg-text';
+  div.appendChild(prefix);
+  div.appendChild(text);
+  return div;
+}
+
+function appendAssistantMessage(msg: AssistantMessage): HTMLElement {
+  const log = $('assistantLog');
+  const div = messageElement(msg.kind);
+  // Tagged with the message id so an answer that was already streamed in isn't
+  // rendered a second time when the same message comes back as a return value.
+  div.dataset.msgId = msg.id;
+  (div.querySelector('.msg-text') as HTMLElement).textContent = msg.text;
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
+  return div;
+}
+
+function showLatency(msg: AssistantMessage): void {
+  if (msg.kind !== 'answer' && msg.kind !== 'auto') return;
+  if (!msg.latencyMs) return;
+  $('assistantLatency').textContent = `resposta em ${(msg.latencyMs / 1000).toFixed(1)}s`;
 }
 
 function initAssistant(): void {
   const input = $<HTMLInputElement>('assistantInput');
   const log = $('assistantLog');
+  const autoToggle = $<HTMLInputElement>('toggleAutoAnswer');
 
   hydrators.assistant = () => {
     log.innerHTML = '';
+    streamingElements.clear();
     api.session.getActive().then((session) => {
       for (const msg of session.assistantLog) appendAssistantMessage(msg);
     });
   };
   if (owns('assistant')) hydrate('assistant');
 
+  // Prompts and answers are both broadcast from main (so a popped-out panel and
+  // the main overlay stay in sync), which is why nothing is rendered locally
+  // when the user submits.
+  api.assistant.onDelta((event: AssistantStreamEvent) => {
+    if (!owns('assistant')) return;
+
+    if (!event.done) {
+      let el = streamingElements.get(event.id);
+      if (!el) {
+        // First token of an answer: the "waiting" placeholder has served its
+        // purpose and the real text takes over.
+        removePlaceholder();
+        el = appendAssistantMessage({ id: event.id, timestamp: Date.now(), kind: event.kind, text: '' });
+        streamingElements.set(event.id, el);
+      }
+      const textEl = el.querySelector('.msg-text') as HTMLElement;
+      textEl.textContent = (textEl.textContent ?? '') + event.delta;
+      log.scrollTop = log.scrollHeight;
+      return;
+    }
+
+    const existing = streamingElements.get(event.id);
+    streamingElements.delete(event.id);
+    const finished: AssistantMessage = {
+      id: event.id,
+      timestamp: Date.now(),
+      kind: event.kind,
+      text: event.text ?? '',
+      latencyMs: event.latencyMs,
+    };
+
+    if (existing) {
+      // An empty final text means the run was superseded (a newer question came
+      // in) - drop the partial text instead of leaving it half-written.
+      if (!finished.text) existing.remove();
+      else (existing.querySelector('.msg-text') as HTMLElement).textContent = finished.text;
+    } else if (finished.text) {
+      removePlaceholder();
+      appendAssistantMessage(finished);
+    }
+    showLatency(finished);
+  });
+
+  let placeholder: HTMLElement | null = null;
+  function showPlaceholder(text: string): void {
+    removePlaceholder();
+    placeholder = appendAssistantMessage({ id: 'placeholder', timestamp: Date.now(), kind: 'question', text });
+  }
+  function removePlaceholder(): void {
+    placeholder?.remove();
+    placeholder = null;
+  }
+
   async function ask() {
     const question = input.value.trim();
     if (!question) return;
     input.value = '';
-    appendAssistantMessage({ id: 'local', timestamp: Date.now(), kind: 'question', text: question });
-    const answer = await api.assistant.ask(question);
-    appendAssistantMessage(answer);
+    await api.assistant.ask(question);
   }
 
   async function screenshotAsk() {
     const question = input.value.trim();
     input.value = '';
-    appendAssistantMessage({
-      id: 'local',
-      timestamp: Date.now(),
-      kind: 'screenshot',
-      text: question || '(print da tela)',
-    });
-    const answer = await api.assistant.screenshotAsk(question);
-    appendAssistantMessage(answer);
+    showPlaceholder('(capturando a tela...)');
+    await api.assistant.screenshotAsk(question);
   }
 
   async function answerRecentQuestion() {
-    appendAssistantMessage({
-      id: 'local',
-      timestamp: Date.now(),
-      kind: 'question',
-      text: '(analisando os últimos 45s de áudio...)',
-    });
+    showPlaceholder('(procurando a pergunta no áudio recente...)');
     const answer = await api.assistant.answerRecentQuestion();
-    appendAssistantMessage(answer);
+    removePlaceholder();
+    if (!answer?.text) return;
+    // A speculative answer finished before the hotkey was pressed comes straight
+    // back here, with its deltas long since rendered - so only render it if this
+    // window hasn't already shown it.
+    if (!log.querySelector(`[data-msg-id="${answer.id}"]`)) appendAssistantMessage(answer);
+    showLatency(answer);
   }
 
   $('btnAsk').addEventListener('click', ask);
@@ -196,6 +280,16 @@ function initAssistant(): void {
     if (e.key === 'Enter') ask();
   });
   $('btnScreenshot').addEventListener('click', screenshotAsk);
+
+  api.assistant.getAutoAnswer().then((enabled) => (autoToggle.checked = enabled));
+  autoToggle.addEventListener('change', () => api.assistant.setAutoAnswer(autoToggle.checked));
+  api.overlay.onShortcutToggleAutoAnswer(() => {
+    autoToggle.checked = !autoToggle.checked;
+    api.assistant.setAutoAnswer(autoToggle.checked);
+    $('assistantLatency').textContent = autoToggle.checked
+      ? 'resposta antecipada ligada'
+      : 'resposta antecipada desligada';
+  });
 
   api.overlay.onShortcutAskClaude(() => {
     if (!isPoppedWindow) api.overlay.showPanel('assistant');
@@ -274,9 +368,10 @@ function initTranscription(): void {
     if (!owns('transcript')) return;
     const who = info.speaker === 'you' ? 'Você' : 'Outros';
     const time = new Date(info.timestamp).toLocaleTimeString('pt-BR');
+    const lag = info.latencyMs ? ` · ${(info.latencyMs / 1000).toFixed(1)}s de atraso` : '';
     heartbeat.textContent = info.hadSpeech
-      ? `Último bloco processado: ${who} às ${time}`
-      : `Último bloco processado: ${who} às ${time} (sem fala detectada)`;
+      ? `Último trecho: ${who} às ${time}${lag}`
+      : `Último trecho: ${who} às ${time} (sem fala detectada)`;
   });
 
   api.diagnostics.onEvent((event) => {
@@ -391,6 +486,56 @@ function initNotes(): void {
   });
 }
 
+// ---------- Meeting context (briefing) ----------
+function initContext(): void {
+  const fields: Record<keyof Omit<MeetingContext, 'answerLanguage'>, HTMLInputElement | HTMLTextAreaElement> = {
+    company: $('ctxCompany'),
+    role: $('ctxRole'),
+    goal: $('ctxGoal'),
+    participants: $('ctxParticipants'),
+    background: $('ctxBackground'),
+    likelyQuestions: $('ctxLikelyQuestions'),
+    glossary: $('ctxGlossary'),
+  };
+  const answerLanguage = $<HTMLSelectElement>('ctxAnswerLanguage');
+  const savedHint = $('contextSavedHint');
+
+  function fill(context: MeetingContext): void {
+    for (const key of Object.keys(fields) as Array<keyof typeof fields>) {
+      fields[key].value = context[key];
+    }
+    answerLanguage.value = context.answerLanguage;
+  }
+
+  hydrators.context = () => {
+    api.context.get().then(fill);
+  };
+  if (owns('context')) hydrate('context');
+
+  // Edited in a popped-out window, read here (or vice versa).
+  api.context.onUpdate((context) => {
+    if (owns('context')) fill(context);
+  });
+
+  function collect(): MeetingContext {
+    return {
+      company: fields.company.value,
+      role: fields.role.value,
+      goal: fields.goal.value,
+      participants: fields.participants.value,
+      background: fields.background.value,
+      likelyQuestions: fields.likelyQuestions.value,
+      glossary: fields.glossary.value,
+      answerLanguage: answerLanguage.value as MeetingContext['answerLanguage'],
+    };
+  }
+
+  $('btnSaveContext').addEventListener('click', async () => {
+    await api.context.set(collect());
+    savedHint.textContent = `Contexto salvo às ${new Date().toLocaleTimeString('pt-BR')} - já vale para a próxima pergunta.`;
+  });
+}
+
 // ---------- Settings ----------
 function applyGlassOpacity(opacity: number): void {
   document.documentElement.style.setProperty('--glass-bg', `rgba(22, 24, 32, ${opacity})`);
@@ -408,6 +553,12 @@ function initSettings(): void {
   const langYou = $<HTMLSelectElement>('cfgWhisperLangYou');
   const langOthers = $<HTMLSelectElement>('cfgWhisperLangOthers');
   const keepAudio = $<HTMLInputElement>('cfgKeepAudio');
+  const latencyToggles: Record<'whisperServerEnabled' | 'fastWhisper' | 'fastClaudeMode' | 'autoAnswerEnabled', HTMLInputElement> = {
+    whisperServerEnabled: $('cfgWhisperServer'),
+    fastWhisper: $('cfgFastWhisper'),
+    fastClaudeMode: $('cfgFastClaude'),
+    autoAnswerEnabled: $('cfgAutoAnswer'),
+  };
   const position = $<HTMLSelectElement>('cfgOverlayPosition');
   const opacity = $<HTMLInputElement>('cfgGlassOpacity');
   const panelToggles: Record<keyof PanelVisibility, HTMLInputElement> = {
@@ -416,6 +567,7 @@ function initSettings(): void {
     translation: $('cfgPanelTranslation'),
     teleprompter: $('cfgPanelTeleprompter'),
     notes: $('cfgPanelNotes'),
+    context: $('cfgPanelContext'),
   };
 
   function loadSettingsIntoForm(): void {
@@ -428,6 +580,9 @@ function initSettings(): void {
       langYou.value = settings.whisperLanguageYou;
       langOthers.value = settings.whisperLanguageOthers;
       keepAudio.checked = settings.keepAudioChunks;
+      for (const key of Object.keys(latencyToggles) as Array<keyof typeof latencyToggles>) {
+        latencyToggles[key].checked = settings[key];
+      }
       position.value = settings.overlayPositionPreset;
       opacity.value = String(Math.round(settings.glassOpacity * 100));
       applyGlassOpacity(settings.glassOpacity);
@@ -462,6 +617,7 @@ function initSettings(): void {
       translation: panelToggles.translation.checked,
       teleprompter: panelToggles.teleprompter.checked,
       notes: panelToggles.notes.checked,
+      context: panelToggles.context.checked,
     };
     await api.settings.set({
       claudeCliPath: fields.claudeCliPath.value.trim() || 'claude',
@@ -472,6 +628,10 @@ function initSettings(): void {
       whisperLanguageYou: langYou.value as WhisperLang,
       whisperLanguageOthers: langOthers.value as WhisperLang,
       keepAudioChunks: keepAudio.checked,
+      whisperServerEnabled: latencyToggles.whisperServerEnabled.checked,
+      fastWhisper: latencyToggles.fastWhisper.checked,
+      fastClaudeMode: latencyToggles.fastClaudeMode.checked,
+      autoAnswerEnabled: latencyToggles.autoAnswerEnabled.checked,
       glassOpacity: Number(opacity.value) / 100,
       panels,
     });
@@ -488,6 +648,7 @@ initAssistant();
 initTranscription();
 initTeleprompter();
 initNotes();
+initContext();
 initSettings();
 
 // A new meeting clears every window's copy of the shared logs together -

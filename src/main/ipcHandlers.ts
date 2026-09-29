@@ -1,9 +1,19 @@
 import { ipcMain, IpcMainInvokeEvent } from 'electron';
 import { IPC } from '../shared/ipc-channels';
 import { getSettings, setSettings } from './config';
-import { answerFromTranscript, askClaude, askClaudeAboutImage } from './services/claudeCli';
+import { prewarmClaude } from './services/claudeCli';
+import { answerSpokenQuestion, askScreenshot, askTyped, logPrompt, onAssistantStream } from './services/assistant';
+import {
+  cancelPending,
+  considerTranscriptLine,
+  isAutoAnswerEnabled,
+  resetAutoAnswer,
+  setAutoAnswerEnabled,
+  takeSpeculativeAnswer,
+} from './services/autoAnswer';
 import { captureScreenToFile } from './services/screenshot';
 import { getScript, saveScript } from './services/teleprompter';
+import { getContext, saveContext } from './services/meetingContext';
 import {
   addAssistantMessage,
   addTranscriptLine,
@@ -20,17 +30,19 @@ import {
   onDiagnostic,
   onHeartbeat,
   onTranscriptLine,
+  reloadWhisperEngine,
   setTranscriptionEnabled,
+  waitForNextChunk,
   waitForQueues,
 } from './services/audioPipeline';
-import { onTranslation, queueTranslation } from './services/translation';
+import { onTranslation, queueTranslation, resetTranslationQueue } from './services/translation';
 import { getOverlayWindow, setOverlayPositionPreset, toggleClickThrough, toggleOverlayVisibility } from './windows/overlayWindow';
 import { closePanelWindow, createPanelWindow, getAllPanelWindows } from './windows/panelWindow';
 import { getAudioCaptureWindow } from './windows/audioCaptureWindow';
 import { createOrShowSetupWindow, getSetupWindow } from './windows/setupWindow';
 import { checkAllRequirements } from './services/requirements';
 import { downloadWhisperBinary, downloadWhisperModel, installClaudeCliViaNpm, openClaudeLoginTerminal } from './services/setupActions';
-import type { AssistantMessage, PoppablePanelId, TranscriptLine } from '../shared/types';
+import type { AppSettings, AssistantMessage, MeetingContext, PoppablePanelId, TranscriptLine } from '../shared/types';
 
 /** Every panel-content event (transcript lines, translations, etc.) needs to reach whichever window currently hosts that panel - the main overlay, or a popped-out window. */
 function broadcastToPanelWindows(channel: string, payload: unknown): void {
@@ -58,45 +70,17 @@ export function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC.askClaude, async (_e: IpcMainInvokeEvent, question: string) => {
-    const pending: AssistantMessage = {
-      id: `${Date.now()}`,
-      timestamp: Date.now(),
-      kind: 'question',
-      text: question,
-    };
-    addAssistantMessage(pending);
-
-    try {
-      const answer = await askClaude(question);
-      const msg: AssistantMessage = { id: `${Date.now()}-a`, timestamp: Date.now(), kind: 'answer', text: answer };
-      addAssistantMessage(msg);
-      return msg;
-    } catch (err) {
-      const msg: AssistantMessage = {
-        id: `${Date.now()}-e`,
-        timestamp: Date.now(),
-        kind: 'error',
-        text: (err as Error).message,
-      };
-      addAssistantMessage(msg);
-      return msg;
-    }
+    const startedAt = Date.now();
+    logPrompt('question', question);
+    return askTyped(question, startedAt);
   });
 
   ipcMain.handle(IPC.screenshotAsk, async (_e: IpcMainInvokeEvent, question: string) => {
+    const startedAt = Date.now();
     try {
       const imagePath = await captureScreenToFile();
-      addAssistantMessage({
-        id: `${Date.now()}-shot`,
-        timestamp: Date.now(),
-        kind: 'screenshot',
-        text: question,
-        imagePath,
-      });
-      const answer = await askClaudeAboutImage(imagePath, question);
-      const msg: AssistantMessage = { id: `${Date.now()}-a`, timestamp: Date.now(), kind: 'answer', text: answer };
-      addAssistantMessage(msg);
-      return msg;
+      logPrompt('screenshot', question, imagePath);
+      return await askScreenshot(imagePath, question, startedAt);
     } catch (err) {
       const msg: AssistantMessage = {
         id: `${Date.now()}-e`,
@@ -110,27 +94,37 @@ export function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC.answerRecentQuestion, async () => {
+    const startedAt = Date.now();
+
+    // Fast path: auto-answer mode usually started answering this question the
+    // moment it was transcribed, so the hotkey either reveals a finished answer
+    // (instant) or joins the stream already in progress.
+    const speculative = await takeSpeculativeAnswer();
+    if (speculative) return speculative;
+
+    // Nothing speculative to reuse - a fresh call is about to run, so drop any
+    // half-started one instead of letting it compete for CPU and API time.
+    cancelPending();
+
     try {
-      // Force out whatever's still sitting in the audio buffer (up to ~6s)
-      // instead of waiting for the next scheduled flush - otherwise the
-      // words spoken right before the shortcut was pressed might still be
-      // unprocessed when we read the recent-transcript window below.
+      // Force out the segment still being collected instead of waiting for the
+      // speaker's next pause - otherwise the words spoken right before the
+      // shortcut was pressed might still be unprocessed when the
+      // recent-transcript window is read below.
       getAudioCaptureWindow()?.webContents.send(IPC.audioFlushNow);
-      await new Promise((r) => setTimeout(r, 400)); // let the flushed chunk's IPC round-trip land
+      await waitForNextChunk(250);
       await waitForQueues();
 
-      // 45s, not 30s: the pipeline itself eats 9-15s (6s buffer + whisper
-      // time) before a spoken question even lands in the transcript, and
-      // the user needs a moment to react and press the shortcut on top of
-      // that - a tight 30s window let real questions age out, leaving only
-      // whatever was said afterward.
+      // 45s, not 30s: even with the faster pipeline the user needs a moment to
+      // react and press the shortcut, and a question can be followed by more
+      // speech - a tight window let real questions age out.
       const recent = getRecentTranscript(45_000);
       if (recent.length === 0) {
         const msg: AssistantMessage = {
           id: `${Date.now()}-e`,
           timestamp: Date.now(),
           kind: 'error',
-          text: 'Nenhuma fala capturada nos últimos 45s.',
+          text: 'Nenhuma fala capturada nos ultimos 45s.',
         };
         addAssistantMessage(msg);
         return msg;
@@ -139,10 +133,7 @@ export function registerIpcHandlers(): void {
       const transcriptText = recent
         .map((line) => `[${line.speaker === 'you' ? 'Voce' : 'Outros'}] ${line.text}`)
         .join('\n');
-      const answer = await answerFromTranscript(transcriptText);
-      const msg: AssistantMessage = { id: `${Date.now()}-a`, timestamp: Date.now(), kind: 'answer', text: answer };
-      addAssistantMessage(msg);
-      return msg;
+      return await answerSpokenQuestion(transcriptText, { startedAt });
     } catch (err) {
       const msg: AssistantMessage = {
         id: `${Date.now()}-e`,
@@ -155,17 +146,33 @@ export function registerIpcHandlers(): void {
     }
   });
 
+  ipcMain.handle(IPC.autoAnswerEnable, (_e, enabled: boolean) => setAutoAnswerEnabled(enabled));
+  ipcMain.handle(IPC.autoAnswerGetState, () => isAutoAnswerEnabled());
+
+  // Assistant answers stream in token by token; the panels render them as they
+  // arrive instead of waiting for the finished message.
+  onAssistantStream((event) => broadcastToPanelWindows(IPC.assistantDelta, event));
+
   // --- Transcription / audio ---
   ipcMain.handle(IPC.transcriptionEnable, (_e, enabled: boolean) => {
     setTranscriptionEnabled(enabled);
+    // Turning transcription on is the clearest signal a meeting is starting:
+    // warm up both engines now so the first question doesn't pay for it.
+    if (enabled) prewarmClaude();
     getAudioCaptureWindow()?.webContents.send(enabled ? IPC.audioCaptureStart : IPC.audioCaptureStop);
     return enabled;
   });
   ipcMain.handle(IPC.transcriptionGetState, () => isTranscriptionEnabled());
 
-  ipcMain.on(IPC.audioChunk, (_e, payload: { speaker: 'you' | 'others'; pcm: ArrayBufferLike }) => {
-    ingestPcmChunk(payload.speaker, Buffer.from(payload.pcm));
-  });
+  ipcMain.on(
+    IPC.audioChunk,
+    (_e, payload: { speaker: 'you' | 'others'; pcm: ArrayBufferLike; capturedAt?: number; durationMs?: number }) => {
+      ingestPcmChunk(payload.speaker, Buffer.from(payload.pcm), {
+        capturedAt: payload.capturedAt ?? Date.now(),
+        durationMs: payload.durationMs ?? 0,
+      });
+    }
+  );
 
   ipcMain.on(IPC.audioCaptureError, (_e, payload: { level: 'info' | 'error'; source: 'you' | 'others'; message: string }) => {
     const who = payload.source === 'you' ? 'Você (microfone)' : 'Outros (áudio do sistema)';
@@ -179,6 +186,8 @@ export function registerIpcHandlers(): void {
   onTranscriptLine((line: TranscriptLine) => {
     addTranscriptLine(line);
     broadcastToPanelWindows(IPC.transcriptEvent, line);
+    // Start answering before the user asks - see services/autoAnswer.
+    considerTranscriptLine(line);
     queueTranslation(line);
   });
 
@@ -195,6 +204,13 @@ export function registerIpcHandlers(): void {
     return enabled;
   });
 
+  // --- Meeting context / briefing ---
+  ipcMain.handle(IPC.contextGet, () => getContext());
+  ipcMain.handle(IPC.contextSet, (_e, context: MeetingContext) => {
+    saveContext(context);
+    broadcastToPanelWindows(IPC.contextEvent, context);
+  });
+
   // --- Teleprompter ---
   ipcMain.handle(IPC.teleprompterGet, () => getScript());
   ipcMain.handle(IPC.teleprompterSet, (_e, script) => {
@@ -209,6 +225,8 @@ export function registerIpcHandlers(): void {
     broadcastToPanelWindows(IPC.notesEvent, notes);
   });
   ipcMain.handle(IPC.sessionNewMeeting, () => {
+    resetAutoAnswer();
+    resetTranslationQueue();
     const session = startNewMeeting();
     broadcastToPanelWindows(IPC.sessionResetEvent, session);
     return session;
@@ -217,7 +235,19 @@ export function registerIpcHandlers(): void {
 
   // --- Settings ---
   ipcMain.handle(IPC.settingsGet, () => getSettings());
-  ipcMain.handle(IPC.settingsSet, (_e, partial) => setSettings(partial));
+  ipcMain.handle(IPC.settingsSet, (_e, partial: Partial<AppSettings>) => {
+    const updated = setSettings(partial);
+    // A changed whisper binary/model - or a toggled warm-server/fast-decode
+    // setting - has to reach the already-running server process.
+    const whisperKeys: Array<keyof AppSettings> = [
+      'whisperBinaryPath',
+      'whisperModelPath',
+      'whisperServerEnabled',
+      'fastWhisper',
+    ];
+    if (whisperKeys.some((key) => key in partial)) reloadWhisperEngine();
+    return updated;
+  });
 
   // --- Setup wizard ---
   ipcMain.on(IPC.setupOpenWindow, () => createOrShowSetupWindow());

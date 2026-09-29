@@ -28,6 +28,9 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
+      - name: Segmenter checks
+        run: npm test
+
       - name: Build app bundle
         run: npm run build
 

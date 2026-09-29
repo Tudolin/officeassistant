@@ -16,12 +16,16 @@ export const IPC = {
   shortcutScreenshotAsk: 'shortcut:screenshot-ask',
   shortcutToggleTranscription: 'shortcut:toggle-transcription',
   shortcutToggleTranslation: 'shortcut:toggle-translation',
+  shortcutToggleAutoAnswer: 'shortcut:toggle-auto-answer',
 
   // Assistant (Claude Code CLI)
   askClaude: 'assistant:ask',
   screenshotAsk: 'assistant:screenshot-ask',
   answerRecentQuestion: 'assistant:answer-recent-question',
   assistantEvent: 'assistant:event', // main -> renderer stream of AssistantMessage
+  assistantDelta: 'assistant:delta', // main -> renderer token-by-token answer text
+  autoAnswerEnable: 'assistant:auto-answer-enable',
+  autoAnswerGetState: 'assistant:auto-answer-get-state',
 
   // Audio capture window <-> main
   audioChunk: 'audio:chunk', // renderer(hidden) -> main raw PCM chunk
@@ -38,6 +42,11 @@ export const IPC = {
   // Translation
   translationEnable: 'translation:enable',
   translationEvent: 'translation:event',
+
+  // Meeting context / briefing
+  contextGet: 'context:get',
+  contextSet: 'context:set',
+  contextEvent: 'context:event', // main -> broadcast, briefing changed elsewhere
 
   // Teleprompter
   teleprompterGet: 'teleprompter:get',

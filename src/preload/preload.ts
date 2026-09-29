@@ -3,8 +3,10 @@ import { IPC } from '../shared/ipc-channels';
 import type {
   AppSettings,
   AssistantMessage,
+  AssistantStreamEvent,
   AudioHeartbeat,
   DiagnosticEvent,
+  MeetingContext,
   MeetingSession,
   OverlayPositionPreset,
   PoppablePanelId,
@@ -29,6 +31,7 @@ const api = {
     onShortcutScreenshotAsk: (cb: () => void) => on<void>(IPC.shortcutScreenshotAsk, cb),
     onShortcutToggleTranscription: (cb: () => void) => on<void>(IPC.shortcutToggleTranscription, cb),
     onShortcutToggleTranslation: (cb: () => void) => on<void>(IPC.shortcutToggleTranslation, cb),
+    onShortcutToggleAutoAnswer: (cb: () => void) => on<void>(IPC.shortcutToggleAutoAnswer, cb),
     setPositionPreset: (preset: OverlayPositionPreset) => ipcRenderer.send(IPC.overlaySetPositionPreset, preset),
     popOut: (panelId: PoppablePanelId) => ipcRenderer.send(IPC.panelPopOut, panelId),
     dock: (panelId: PoppablePanelId) => ipcRenderer.send(IPC.panelDock, panelId),
@@ -41,6 +44,15 @@ const api = {
       ipcRenderer.invoke(IPC.screenshotAsk, question) as Promise<AssistantMessage>,
     answerRecentQuestion: () => ipcRenderer.invoke(IPC.answerRecentQuestion) as Promise<AssistantMessage>,
     onEvent: (cb: (msg: AssistantMessage) => void) => on<AssistantMessage>(IPC.assistantEvent, cb),
+    /** Token-by-token answer text, so the panel fills in while Claude is still writing. */
+    onDelta: (cb: (event: AssistantStreamEvent) => void) => on<AssistantStreamEvent>(IPC.assistantDelta, cb),
+    setAutoAnswer: (enabled: boolean) => ipcRenderer.invoke(IPC.autoAnswerEnable, enabled) as Promise<boolean>,
+    getAutoAnswer: () => ipcRenderer.invoke(IPC.autoAnswerGetState) as Promise<boolean>,
+  },
+  context: {
+    get: () => ipcRenderer.invoke(IPC.contextGet) as Promise<MeetingContext>,
+    set: (context: MeetingContext) => ipcRenderer.invoke(IPC.contextSet, context) as Promise<void>,
+    onUpdate: (cb: (context: MeetingContext) => void) => on<MeetingContext>(IPC.contextEvent, cb),
   },
   transcription: {
     setEnabled: (enabled: boolean) => ipcRenderer.invoke(IPC.transcriptionEnable, enabled) as Promise<boolean>,

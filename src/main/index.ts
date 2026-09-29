@@ -8,6 +8,7 @@ import { registerShortcuts, unregisterShortcuts } from './shortcuts';
 import { registerIpcHandlers } from './ipcHandlers';
 import { getSettings } from './config';
 import { setTranscriptionEnabled } from './services/audioPipeline';
+import { stopServer } from './services/whisperServer';
 import { IPC } from '../shared/ipc-channels';
 import type { PoppablePanelId } from '../shared/types';
 
@@ -58,6 +59,7 @@ if (!gotLock) {
       toggleTranscription: () => showAndTarget('transcript', IPC.shortcutToggleTranscription),
       toggleTeleprompter: () => showAndTarget('teleprompter', IPC.panelShow, 'teleprompter'),
       toggleTranslation: () => showAndTarget('translation', IPC.shortcutToggleTranslation),
+      toggleAutoAnswer: () => showAndTarget('assistant', IPC.shortcutToggleAutoAnswer),
       openSettings: () => {
         getOverlayWindow()?.show();
         getOverlayWindow()?.webContents.send(IPC.panelShow, 'settings');
@@ -84,5 +86,8 @@ if (!gotLock) {
   app.on('will-quit', () => {
     unregisterShortcuts();
     setTranscriptionEnabled(false);
+    // The warm whisper server is a child process that would otherwise outlive
+    // the app and keep the model resident in RAM.
+    stopServer();
   });
 }

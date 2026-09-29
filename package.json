@@ -14,6 +14,7 @@
     "dev": "npm run build && electron . --dev",
     "dist": "npm run build && electron-builder --win --publish never",
     "typecheck": "tsc --noEmit",
+    "test": "node scripts/test-segmenter.js",
     "generate:icon": "node scripts/generate-icon.js"
   },
   "author": "",

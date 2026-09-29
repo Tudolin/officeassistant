@@ -18,6 +18,7 @@ const DEFAULT_SIZE: Record<PoppablePanelId, { width: number; height: number }> =
   translation: { width: 420, height: 560 },
   teleprompter: { width: 720, height: 480 },
   notes: { width: 420, height: 560 },
+  context: { width: 520, height: 640 },
 };
 
 function initialBoundsFor(panelId: PoppablePanelId): WindowBounds {

@@ -16,7 +16,18 @@ export interface WhisperResult {
  * so a meeting can e.g. transcribe your own voice as English-only while
  * auto-detecting the other participants, or vice-versa.
  */
-export function transcribeWavFile(wavPath: string, language: WhisperLang): Promise<WhisperResult> {
+export interface CliTranscribeOptions {
+  /** Vocabulary hint (company/participant names, acronyms) - whisper's --prompt. */
+  prompt?: string;
+  /** Length of the chunk, used to size the encoder's audio context. */
+  durationMs?: number;
+}
+
+export function transcribeWavFile(
+  wavPath: string,
+  language: WhisperLang,
+  options: CliTranscribeOptions = {}
+): Promise<WhisperResult> {
   const settings = getSettings();
   if (!settings.whisperBinaryPath || !settings.whisperModelPath) {
     return Promise.reject(
@@ -40,6 +51,27 @@ export function transcribeWavFile(wavPath: string, language: WhisperLang): Promi
     // spikes vs. a steady ~4-8s when each gets half the cores instead.
     '-t', String(Math.max(1, Math.floor(os.cpus().length / 2))),
   ];
+
+  if (settings.fastWhisper) {
+    // Greedy decoding. whisper.cpp's defaults (beam 5 / best-of 5 plus
+    // temperature fallback) re-decode a segment up to six times when the first
+    // pass looks uncertain, which is exactly what happens on noisy meeting
+    // audio - measured 2.4s -> 1.9s on a clean 6s chunk and far more than that
+    // on a bad one. '-mc 0' also stops whisper carrying text context between
+    // chunks, which we don't want anyway: each chunk here is an independent
+    // utterance, not a continuation.
+    args.push('-bo', '1', '-bs', '1', '-nf', '-mc', '0', '-sns');
+    if (options.durationMs) {
+      // whisper always pads audio to a 30s mel window; a short chunk otherwise
+      // pays full encoder cost for mostly silence. 1500 frames == 30s.
+      const frames = Math.ceil((options.durationMs / 30_000) * 1500 * 1.5);
+      args.push('-ac', String(Math.min(1500, Math.max(512, frames))));
+    }
+  }
+
+  if (options.prompt) {
+    args.push('--prompt', options.prompt);
+  }
 
   return new Promise((resolve, reject) => {
     const child = spawn(settings.whisperBinaryPath, args, { windowsHide: true });

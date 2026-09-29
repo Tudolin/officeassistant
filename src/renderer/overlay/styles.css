@@ -196,6 +196,15 @@ body {
   border-left: 3px solid #8effa1;
   white-space: pre-wrap;
 }
+.msg.auto {
+  /* Answered before the user asked: same weight as a normal answer, but
+     visibly marked so it's obvious nobody requested it. */
+  border-left: 3px dashed #8effa1;
+  white-space: pre-wrap;
+}
+.msg-prefix {
+  color: var(--text-dim);
+}
 .msg.error {
   border-left: 3px solid var(--danger);
   color: var(--danger);

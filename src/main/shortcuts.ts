@@ -9,6 +9,7 @@ export interface ShortcutActions {
   toggleTranscription: () => void;
   toggleTeleprompter: () => void;
   toggleTranslation: () => void;
+  toggleAutoAnswer: () => void;
 }
 
 let registered: string[] = [];
@@ -24,6 +25,7 @@ export function registerShortcuts(hotkeys: AppSettings['hotkeys'], actions: Shor
     [hotkeys.toggleTranscription, actions.toggleTranscription],
     [hotkeys.toggleTeleprompter, actions.toggleTeleprompter],
     [hotkeys.toggleTranslation, actions.toggleTranslation],
+    [hotkeys.toggleAutoAnswer, actions.toggleAutoAnswer],
   ];
 
   for (const [accelerator, handler] of bindings) {

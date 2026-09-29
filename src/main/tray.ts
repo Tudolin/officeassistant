@@ -8,6 +8,7 @@ export interface TrayActions {
   screenshotAsk: () => void;
   toggleTranscription: () => void;
   toggleTranslation: () => void;
+  toggleAutoAnswer: () => void;
   toggleTeleprompter: () => void;
   openSetupWizard: () => void;
   quit: () => void;
@@ -33,6 +34,7 @@ export function createTray(actions: TrayActions): Tray {
     { label: 'Print + perguntar', click: () => actions.screenshotAsk() },
     { label: 'Transcrever reunião', click: () => actions.toggleTranscription() },
     { label: 'Tradução automática', click: () => actions.toggleTranslation() },
+    { label: 'Resposta antecipada (auto)', click: () => actions.toggleAutoAnswer() },
     { label: 'Modo roteiro', click: () => actions.toggleTeleprompter() },
     { type: 'separator' },
     { label: 'Verificar requisitos...', click: () => actions.openSetupWizard() },
