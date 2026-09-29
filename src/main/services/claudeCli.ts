@@ -16,6 +16,14 @@ export interface ClaudeCallOptions {
   signal?: AbortSignal;
   /** Overrides the meeting briefing as the system prompt (tests/diagnostics). */
   systemPrompt?: string;
+  /** Overrides settings.claudeModel for this call (e.g. a stronger model for the post-meeting review). */
+  model?: string;
+  /**
+   * Sends the prompt on stdin instead of as a command-line argument. Needed for
+   * long prompts (a full meeting transcript): Windows caps a command line at
+   * 32,767 chars.
+   */
+  promptViaStdin?: boolean;
 }
 
 /**
@@ -42,7 +50,8 @@ function fastEnv(): NodeJS.ProcessEnv {
 function buildArgs(prompt: string, options: ClaudeCallOptions): string[] {
   const settings = getSettings();
   const streaming = Boolean(options.onDelta);
-  const args = ['-p', prompt];
+  // With no prompt argument, `claude -p` reads the prompt from stdin.
+  const args = options.promptViaStdin ? ['-p'] : ['-p', prompt];
 
   if (streaming) {
     args.push('--output-format', 'stream-json', '--verbose', '--include-partial-messages');
@@ -50,8 +59,9 @@ function buildArgs(prompt: string, options: ClaudeCallOptions): string[] {
     args.push('--output-format', 'text');
   }
 
-  if (settings.claudeModel) {
-    args.push('--model', settings.claudeModel);
+  const model = options.model || settings.claudeModel;
+  if (model) {
+    args.push('--model', model);
   }
 
   if (options.allowedTools && options.allowedTools.length > 0) {
@@ -103,8 +113,15 @@ export function askClaude(prompt: string, options: ClaudeCallOptions = {}): Prom
       // Without this, the CLI waits ~3s to see if anything will be piped in
       // on stdin before proceeding - pure dead time for every single call
       // here, since none of them ever pipe input.
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [(options.promptViaStdin ? 'pipe' : 'ignore') as 'pipe' | 'ignore', 'pipe', 'pipe'],
     });
+
+    if (options.promptViaStdin && child.stdin) {
+      child.stdin.on('error', () => {
+        // The CLI exiting early surfaces through 'close' with its stderr.
+      });
+      child.stdin.end(prompt, 'utf8');
+    }
 
     let stderr = '';
     let textOutput = '';
@@ -169,7 +186,7 @@ export function askClaude(prompt: string, options: ClaudeCallOptions = {}): Prom
       }
     }
 
-    child.stdout.on('data', (chunk) => {
+    child.stdout!.on('data', (chunk) => {
       const text = chunk.toString('utf8');
       if (!streaming) {
         textOutput += text;
@@ -183,7 +200,7 @@ export function askClaude(prompt: string, options: ClaudeCallOptions = {}): Prom
       }
     });
 
-    child.stderr.on('data', (chunk) => {
+    child.stderr!.on('data', (chunk) => {
       stderr += chunk.toString('utf8');
     });
 

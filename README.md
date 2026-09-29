@@ -74,6 +74,42 @@ disso no primeiro uso).
   dois em inglês, ou um em português e o outro em inglês, em vez de sempre
   usar detecção automática.
 
+## Obsidian + agendas: seu "segundo cérebro" de reuniões
+
+O ciclo completo de uma reunião/entrevista passa pelo seu vault do Obsidian
+(configure em ⚙ > Obsidian e ⚙ > Agendas):
+
+1. **Agenda (Outlook + Gmail)** — cole o link iCal secreto de cada agenda
+   (Outlook: *Publicar um calendário > ICS*; Google: *Endereço secreto no
+   formato iCal*). Os próximos 7 dias aparecem na aba **Contexto**, com
+   reuniões recorrentes, fuso horário do Outlook e link do Teams/Meet/Zoom.
+   Somente leitura, sem OAuth — o link fica só na sua máquina.
+2. **Preparar no Obsidian** — cria `Meeting Copilot/Contextos/<data> - <evento>.md`
+   já preenchida com participantes, pauta e link, e abre no Obsidian. Ali você
+   escreve o briefing e **linka seu material** (`[[Minha arquitetura]]`,
+   `[[Histórias STAR]]`, descrição da vaga...), esteja onde estiver no vault.
+3. **Carregar / Iniciar reunião** — a nota vira o prompt de sistema do
+   assistente, e o conteúdo das notas linkadas vai junto como material de
+   referência. O glossário também alimenta o whisper.
+4. **Salvar no Obsidian** — a reunião vira uma nota em
+   `Meeting Copilot/Reuniões/` com propriedades (data, empresa, categoria,
+   nota), link de volta para o contexto (os *backlinks* da nota da empresa
+   listam todas as conversas com ela), anotações, respostas do assistente e
+   a transcrição. Com "salvar ao clicar em Nova reunião" ligado, isso é
+   automático.
+5. **Avaliar minhas respostas** — o Claude (modelo mais forte, `sonnet` por
+   padrão) lê a transcrição inteira contra o briefing e o seu material e
+   escreve na nota: nota geral, pontos fortes/fracos, análise pergunta a
+   pergunta com uma resposta melhor, o que estudar e próximos passos.
+6. **Painel** — `Meeting Copilot/Painel.md` lista contextos, reuniões e a
+   evolução das suas notas nas entrevistas (requer o plugin Dataview).
+
+Um modelo de nota de contexto fica em `Contextos/_Modelo de contexto.md`.
+Propriedades reconhecidas: `tipo`, `empresa`, `papel`, `objetivo`,
+`participantes`, `glossario`, `idioma` (auto/pt/en), `material` e `evento`;
+seções `## Perguntas prováveis` e `## Glossário` são lidas à parte e todo o
+resto vira contexto.
+
 ## Stack
 
 Electron + TypeScript, sem frameworks de UI (renderer em TS/HTML/CSS puro),

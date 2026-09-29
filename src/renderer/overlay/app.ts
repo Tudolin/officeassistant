@@ -3,6 +3,7 @@ import type {
   AppSettings,
   AssistantMessage,
   AssistantStreamEvent,
+  CalendarEvent,
   MeetingContext,
   OverlayPositionPreset,
   PanelVisibility,
@@ -484,11 +485,50 @@ function initNotes(): void {
     await navigator.clipboard.writeText(markdown);
     alert('Markdown da reunião copiado para a área de transferência.');
   });
+
+  const hint = $('notesHint');
+  const setHint = (text: string, isError = false) => {
+    hint.textContent = text;
+    hint.classList.toggle('error', isError);
+  };
+
+  $('btnObsExport').addEventListener('click', async () => {
+    const result = await api.obsidian.exportMeeting();
+    if (!result.ok) return setHint(result.message ?? 'Falha ao salvar no Obsidian.', true);
+    setHint(`Salvo em ${result.path}.`);
+    api.obsidian.open(result.path);
+  });
+
+  const reviewBtn = $<HTMLButtonElement>('btnReview');
+  reviewBtn.addEventListener('click', async () => {
+    reviewBtn.disabled = true;
+    const started = Date.now();
+    const ticker = window.setInterval(() => {
+      setHint(`O Claude está avaliando a reunião... ${Math.round((Date.now() - started) / 1000)}s`);
+    }, 1000);
+    setHint('O Claude está avaliando a reunião...');
+    try {
+      const result = await api.obsidian.reviewMeeting();
+      if (!result.ok) return setHint(result.message ?? 'Falha na avaliação.', true);
+      if (result.path) {
+        setHint(`Avaliação salva na nota ${result.path}.`);
+        api.obsidian.open(result.path);
+      } else {
+        await navigator.clipboard.writeText(result.review ?? '');
+        setHint('Avaliação copiada para a área de transferência (configure o Obsidian em ⚙ para salvar como nota).');
+      }
+    } finally {
+      clearInterval(ticker);
+      reviewBtn.disabled = false;
+    }
+  });
+
+  api.session.onReset(() => setHint(''));
 }
 
 // ---------- Meeting context (briefing) ----------
 function initContext(): void {
-  const fields: Record<keyof Omit<MeetingContext, 'answerLanguage'>, HTMLInputElement | HTMLTextAreaElement> = {
+  const fields: Record<keyof Omit<MeetingContext, 'answerLanguage' | 'reference' | 'sourceNote'>, HTMLInputElement | HTMLTextAreaElement> = {
     company: $('ctxCompany'),
     role: $('ctxRole'),
     goal: $('ctxGoal'),
@@ -499,17 +539,151 @@ function initContext(): void {
   };
   const answerLanguage = $<HTMLSelectElement>('ctxAnswerLanguage');
   const savedHint = $('contextSavedHint');
+  const obsSelect = $<HTMLSelectElement>('obsContextSelect');
+  const obsHint = $('obsContextHint');
+  // Loaded from Obsidian, not editable in the panel - carried through saves untouched.
+  let loaded: Pick<MeetingContext, 'reference' | 'sourceNote'> = { reference: '', sourceNote: '' };
+
+  function setObsHint(text: string, isError = false): void {
+    obsHint.textContent = text;
+    obsHint.classList.toggle('error', isError);
+  }
+
+  function describeSource(): string {
+    if (!loaded.sourceNote) return '';
+    const size = loaded.reference.length;
+    return `Briefing da nota ${loaded.sourceNote}${size ? ` + ${(size / 1000).toFixed(1)}k caracteres de material vinculado` : ''}.`;
+  }
 
   function fill(context: MeetingContext): void {
     for (const key of Object.keys(fields) as Array<keyof typeof fields>) {
       fields[key].value = context[key];
     }
     answerLanguage.value = context.answerLanguage;
+    loaded = { reference: context.reference ?? '', sourceNote: context.sourceNote ?? '' };
+    if (loaded.sourceNote) {
+      obsSelect.value = loaded.sourceNote;
+      setObsHint(describeSource());
+    }
+  }
+
+  async function refreshObsidianNotes(): Promise<void> {
+    const result = await api.obsidian.listContexts();
+    obsSelect.innerHTML = '';
+    if (!result.ok) {
+      obsSelect.add(new Option('(Obsidian não configurado)', ''));
+      setObsHint(result.message ?? '', true);
+      return;
+    }
+    const notes = result.notes ?? [];
+    obsSelect.add(new Option(notes.length ? 'Escolha uma nota de contexto...' : '(nenhuma nota em Contextos/)', ''));
+    for (const note of notes) {
+      const label = [note.title, note.kind && `· ${note.kind}`].filter(Boolean).join(' ');
+      obsSelect.add(new Option(label, note.path));
+    }
+    if (loaded.sourceNote) obsSelect.value = loaded.sourceNote;
+    setObsHint(describeSource() || (notes.length ? '' : 'Crie notas a partir de "_Modelo de contexto" na pasta Contextos do vault.'));
   }
 
   hydrators.context = () => {
     api.context.get().then(fill);
+    refreshObsidianNotes();
+    refreshCalendar(false);
   };
+
+  $('btnObsRefresh').addEventListener('click', () => refreshObsidianNotes());
+  $('btnObsLoad').addEventListener('click', async () => {
+    if (!obsSelect.value) {
+      // Empty choice = detach the briefing from its note and drop the linked material.
+      if (!loaded.sourceNote) return setObsHint('Escolha uma nota primeiro.', true);
+      loaded = { reference: '', sourceNote: '' };
+      await api.context.set(collect());
+      return setObsHint('Briefing desvinculado da nota do Obsidian (material de referência removido).');
+    }
+    const result = await api.obsidian.loadContext(obsSelect.value);
+    if (!result.ok || !result.context) return setObsHint(result.message ?? 'Falha ao carregar a nota.', true);
+    fill(result.context);
+    savedHint.textContent = `Contexto carregado às ${new Date().toLocaleTimeString('pt-BR')} - já vale para a próxima pergunta.`;
+  });
+  $('btnObsOpenNote').addEventListener('click', async () => {
+    const result = await api.obsidian.open(obsSelect.value || undefined);
+    if (!result.ok) setObsHint(result.message ?? 'Falha ao abrir o Obsidian.', true);
+  });
+
+  // ----- Calendar -----
+  const calendarList = $('calendarList');
+  const calendarHint = $('calendarHint');
+
+  function formatWhen(event: CalendarEvent): string {
+    const start = new Date(event.start);
+    const today = new Date();
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    const time = start.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const end = new Date(event.end).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const day =
+      start.toDateString() === today.toDateString()
+        ? 'Hoje'
+        : start.toDateString() === tomorrow.toDateString()
+          ? 'Amanhã'
+          : start.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+    return `${day} ${time}–${end} · ${event.source}`;
+  }
+
+  function button(label: string, title: string, onClick: () => void, primary = false): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.className = primary ? 'primary-btn' : 'secondary-btn';
+    btn.textContent = label;
+    btn.title = title;
+    btn.addEventListener('click', onClick);
+    return btn;
+  }
+
+  async function refreshCalendar(force: boolean): Promise<void> {
+    const settings = await api.settings.get();
+    if (!settings.calendarIcsUrls.trim()) {
+      calendarList.innerHTML = '';
+      calendarHint.textContent = 'Adicione os links iCal do Outlook/Gmail em ⚙ > Agendas para ver seus próximos compromissos aqui.';
+      return;
+    }
+    calendarHint.textContent = 'Carregando agenda...';
+    const { events, errors } = await api.calendar.upcoming(force);
+    calendarList.innerHTML = '';
+    const now = Date.now();
+    for (const event of events.slice(0, 8)) {
+      const li = document.createElement('li');
+      if (event.start - 15 * 60_000 <= now && event.end >= now) li.classList.add('now');
+      const title = document.createElement('span');
+      title.className = 'event-title';
+      title.textContent = event.title;
+      const meta = document.createElement('span');
+      meta.className = 'event-meta';
+      meta.textContent = formatWhen(event);
+      const actions = document.createElement('div');
+      actions.className = 'toolbar';
+      actions.append(
+        button('Preparar no Obsidian', 'Cria (ou abre) a nota de contexto deste evento no Obsidian', async () => {
+          const result = await api.calendar.prepare(event);
+          if (!result.ok) return setObsHint(result.message ?? 'Falha ao criar a nota.', true);
+          await refreshObsidianNotes();
+          setObsHint(`Nota de contexto: ${result.path}. Preencha no Obsidian e depois clique em Carregar.`);
+        }),
+        button('Iniciar reunião', 'Nova reunião com o contexto deste evento', async () => {
+          if (!confirm(`Iniciar uma nova reunião para "${event.title}"? A atual fica salva.`)) return;
+          const result = await api.calendar.startMeeting(event);
+          savedHint.textContent = result.message ?? '';
+        }, true)
+      );
+      if (event.joinUrl) {
+        actions.append(button('Entrar', event.joinUrl, () => api.calendar.join(event.joinUrl)));
+      }
+      li.append(title, meta, actions);
+      calendarList.append(li);
+    }
+    calendarHint.textContent = [events.length ? '' : 'Nenhum compromisso nos próximos 7 dias.', ...errors].filter(Boolean).join(' ');
+    calendarHint.classList.toggle('error', errors.length > 0);
+  }
+
+  $('btnCalRefresh').addEventListener('click', () => refreshCalendar(true));
   if (owns('context')) hydrate('context');
 
   // Edited in a popped-out window, read here (or vice versa).
@@ -527,6 +701,7 @@ function initContext(): void {
       likelyQuestions: fields.likelyQuestions.value,
       glossary: fields.glossary.value,
       answerLanguage: answerLanguage.value as MeetingContext['answerLanguage'],
+      ...loaded,
     };
   }
 
@@ -559,6 +734,11 @@ function initSettings(): void {
     fastClaudeMode: $('cfgFastClaude'),
     autoAnswerEnabled: $('cfgAutoAnswer'),
   };
+  const obsidianVault = $<HTMLInputElement>('cfgObsidianVault');
+  const obsidianFolder = $<HTMLInputElement>('cfgObsidianFolder');
+  const obsidianAutoExport = $<HTMLInputElement>('cfgObsidianAutoExport');
+  const reviewModel = $<HTMLInputElement>('cfgReviewModel');
+  const calendarUrls = $<HTMLTextAreaElement>('cfgCalendarUrls');
   const position = $<HTMLSelectElement>('cfgOverlayPosition');
   const opacity = $<HTMLInputElement>('cfgGlassOpacity');
   const panelToggles: Record<keyof PanelVisibility, HTMLInputElement> = {
@@ -583,6 +763,11 @@ function initSettings(): void {
       for (const key of Object.keys(latencyToggles) as Array<keyof typeof latencyToggles>) {
         latencyToggles[key].checked = settings[key];
       }
+      obsidianVault.value = settings.obsidianVaultPath;
+      obsidianFolder.value = settings.obsidianFolder;
+      obsidianAutoExport.checked = settings.obsidianAutoExport;
+      reviewModel.value = settings.reviewModel;
+      calendarUrls.value = settings.calendarIcsUrls;
       position.value = settings.overlayPositionPreset;
       opacity.value = String(Math.round(settings.glassOpacity * 100));
       applyGlassOpacity(settings.glassOpacity);
@@ -632,6 +817,11 @@ function initSettings(): void {
       fastWhisper: latencyToggles.fastWhisper.checked,
       fastClaudeMode: latencyToggles.fastClaudeMode.checked,
       autoAnswerEnabled: latencyToggles.autoAnswerEnabled.checked,
+      obsidianVaultPath: obsidianVault.value.trim(),
+      obsidianFolder: obsidianFolder.value.trim() || 'Meeting Copilot',
+      obsidianAutoExport: obsidianAutoExport.checked,
+      reviewModel: reviewModel.value.trim(),
+      calendarIcsUrls: calendarUrls.value.trim(),
       glassOpacity: Number(opacity.value) / 100,
       panels,
     });
@@ -640,6 +830,25 @@ function initSettings(): void {
   });
 
   $('btnOpenSetupWizard').addEventListener('click', () => api.settings.openSetupWizard());
+
+  // Both act on the saved vault path, so save what's typed first.
+  async function saveVaultPath(): Promise<void> {
+    await api.settings.set({
+      obsidianVaultPath: obsidianVault.value.trim(),
+      obsidianFolder: obsidianFolder.value.trim() || 'Meeting Copilot',
+    });
+  }
+  $('btnObsSetup').addEventListener('click', async () => {
+    await saveVaultPath();
+    const result = await api.obsidian.setup();
+    alert(result.ok ? result.message : `Obsidian: ${result.message}`);
+  });
+  $('btnObsOpenDashboard').addEventListener('click', async () => {
+    await saveVaultPath();
+    const setup = await api.obsidian.setup();
+    if (!setup.ok) return alert(`Obsidian: ${setup.message}`);
+    await api.obsidian.open();
+  });
 }
 
 initTabs();

@@ -1,4 +1,4 @@
-import { ipcMain, IpcMainInvokeEvent } from 'electron';
+import { ipcMain, IpcMainInvokeEvent, shell } from 'electron';
 import { IPC } from '../shared/ipc-channels';
 import { getSettings, setSettings } from './config';
 import { prewarmClaude } from './services/claudeCli';
@@ -20,10 +20,25 @@ import {
   exportSessionMarkdown,
   getActiveSession,
   getRecentTranscript,
+  hasContent,
+  patchSession,
   startNewMeeting,
   updateNotes,
   updateTranscriptLine,
 } from './services/sessionStore';
+import {
+  cleanInviteText,
+  createContextNoteFromEvent,
+  ensureVaultScaffold,
+  exportMeetingToVault,
+  findContextNoteForEvent,
+  isVaultConfigured,
+  listContextNotes,
+  loadContextNote,
+  openInObsidian,
+} from './services/obsidian';
+import { reviewMeeting } from './services/meetingReview';
+import { getCurrentEvent, getFeedUrls, getUpcomingEvents } from './services/calendar';
 import {
   ingestPcmChunk,
   isTranscriptionEnabled,
@@ -42,7 +57,16 @@ import { getAudioCaptureWindow } from './windows/audioCaptureWindow';
 import { createOrShowSetupWindow, getSetupWindow } from './windows/setupWindow';
 import { checkAllRequirements } from './services/requirements';
 import { downloadWhisperBinary, downloadWhisperModel, installClaudeCliViaNpm, openClaudeLoginTerminal } from './services/setupActions';
-import type { AppSettings, AssistantMessage, MeetingContext, PoppablePanelId, TranscriptLine } from '../shared/types';
+import type {
+  AppSettings,
+  AssistantMessage,
+  CalendarEvent,
+  MeetingContext,
+  MeetingSession,
+  ObsidianResult,
+  PoppablePanelId,
+  TranscriptLine,
+} from '../shared/types';
 
 /** Every panel-content event (transcript lines, translations, etc.) needs to reach whichever window currently hosts that panel - the main overlay, or a popped-out window. */
 function broadcastToPanelWindows(channel: string, payload: unknown): void {
@@ -52,6 +76,34 @@ function broadcastToPanelWindows(channel: string, payload: unknown): void {
 
 function sendToSetup(channel: string, payload: unknown): void {
   getSetupWindow()?.webContents.send(channel, payload);
+}
+
+/** Vault operations report failures (no vault configured, file gone) as `{ ok: false, message }` rather than rejecting. */
+async function obsidianCall<T extends object>(fn: () => T | Promise<T>): Promise<T & ObsidianResult> {
+  try {
+    return { ok: true, ...(await fn()) };
+  } catch (err) {
+    return { ok: false, message: (err as Error).message } as T & ObsidianResult;
+  }
+}
+
+/**
+ * Closes the current meeting and opens a fresh one. With auto-export on, the
+ * meeting being closed lands in the Obsidian vault first, so nothing depends
+ * on remembering to click "Salvar no Obsidian".
+ */
+function beginNewMeeting(): MeetingSession {
+  const previous = getActiveSession();
+  if (getSettings().obsidianAutoExport && hasContent(previous) && isVaultConfigured()) {
+    try {
+      patchSession(previous, { obsidianNotePath: exportMeetingToVault(previous) });
+    } catch (err) {
+      console.error('[obsidian] auto-export failed:', (err as Error).message);
+    }
+  }
+  resetAutoAnswer();
+  resetTranslationQueue();
+  return startNewMeeting();
 }
 
 export function registerIpcHandlers(): void {
@@ -158,7 +210,19 @@ export function registerIpcHandlers(): void {
     setTranscriptionEnabled(enabled);
     // Turning transcription on is the clearest signal a meeting is starting:
     // warm up both engines now so the first question doesn't pay for it.
-    if (enabled) prewarmClaude();
+    if (enabled) {
+      prewarmClaude();
+      // Tag the meeting with the calendar event happening now, so its note is
+      // titled after the real meeting instead of just a timestamp.
+      const session = getActiveSession();
+      if (!session.calendarEvent && getFeedUrls().length > 0) {
+        getCurrentEvent()
+          .then((event) => {
+            if (event && !session.calendarEvent) patchSession(session, { calendarEvent: event, title: event.title });
+          })
+          .catch(() => undefined);
+      }
+    }
     getAudioCaptureWindow()?.webContents.send(enabled ? IPC.audioCaptureStart : IPC.audioCaptureStop);
     return enabled;
   });
@@ -225,13 +289,106 @@ export function registerIpcHandlers(): void {
     broadcastToPanelWindows(IPC.notesEvent, notes);
   });
   ipcMain.handle(IPC.sessionNewMeeting, () => {
-    resetAutoAnswer();
-    resetTranslationQueue();
-    const session = startNewMeeting();
+    const session = beginNewMeeting();
     broadcastToPanelWindows(IPC.sessionResetEvent, session);
     return session;
   });
   ipcMain.handle(IPC.sessionExport, () => exportSessionMarkdown(getActiveSession()));
+
+  // --- Obsidian vault ---
+  ipcMain.handle(IPC.obsidianSetup, () =>
+    obsidianCall(() => {
+      const paths = ensureVaultScaffold();
+      return { message: `Estrutura criada em ${paths.folder}/ (Contextos, Reuniões e Painel).` };
+    })
+  );
+  ipcMain.handle(IPC.obsidianListContexts, () => obsidianCall(() => ({ notes: listContextNotes() })));
+  ipcMain.handle(IPC.obsidianLoadContext, (_e, notePath: string) =>
+    obsidianCall(() => {
+      const loaded = loadContextNote(notePath);
+      saveContext(loaded.context);
+      broadcastToPanelWindows(IPC.contextEvent, loaded.context);
+      return { path: loaded.context.sourceNote, context: loaded.context, linkedNotes: loaded.linkedNotes };
+    })
+  );
+  ipcMain.handle(IPC.obsidianExportMeeting, () =>
+    obsidianCall(() => {
+      const session = getActiveSession();
+      const notePath = exportMeetingToVault(session);
+      patchSession(session, { obsidianNotePath: notePath });
+      return { path: notePath };
+    })
+  );
+  ipcMain.handle(IPC.obsidianReviewMeeting, async () => {
+    const session = getActiveSession();
+    const context = getContext();
+    try {
+      const review = await reviewMeeting(session, context);
+      patchSession(session, { review });
+      let notePath: string | undefined;
+      if (isVaultConfigured()) {
+        notePath = exportMeetingToVault(session, context);
+        patchSession(session, { obsidianNotePath: notePath });
+      }
+      return { ok: true, path: notePath, review };
+    } catch (err) {
+      return { ok: false, message: (err as Error).message };
+    }
+  });
+  ipcMain.handle(IPC.obsidianOpen, (_e, notePath?: string) => obsidianCall(async () => {
+    await openInObsidian(notePath);
+    return {};
+  }));
+
+  // --- Calendars ---
+  ipcMain.handle(IPC.calendarJoin, async (_e, url: string) => {
+    // Only real meeting links - never an arbitrary scheme from the renderer.
+    if (/^https:\/\//i.test(url)) await shell.openExternal(url);
+  });
+  ipcMain.handle(IPC.calendarUpcoming,(_e, force?: boolean) => getUpcomingEvents(Boolean(force)));
+  ipcMain.handle(IPC.calendarPrepare, (_e, event: CalendarEvent) =>
+    obsidianCall(async () => {
+      const notePath = createContextNoteFromEvent(event);
+      await openInObsidian(notePath);
+      return { path: notePath };
+    })
+  );
+  ipcMain.handle(IPC.calendarStartMeeting, (_e, event: CalendarEvent) => {
+    const session = beginNewMeeting();
+    patchSession(session, { calendarEvent: event, title: event.title });
+
+    // Prefer the briefing prepared in Obsidian; otherwise seed one from the invite.
+    let notePath: string | null = null;
+    let message = '';
+    try {
+      notePath = isVaultConfigured() ? findContextNoteForEvent(event) : null;
+      if (notePath) {
+        const loaded = loadContextNote(notePath);
+        saveContext(loaded.context);
+        message = `Contexto carregado de ${notePath}${loaded.linkedNotes ? ` (+${loaded.linkedNotes} notas vinculadas)` : ''}.`;
+      }
+    } catch {
+      notePath = null;
+    }
+    if (!notePath) {
+      saveContext({
+        ...getContext(),
+        company: '',
+        role: '',
+        goal: event.title,
+        participants: event.attendees.join(', '),
+        background: cleanInviteText(event.description),
+        likelyQuestions: '',
+        glossary: '',
+        reference: '',
+        sourceNote: '',
+      });
+      message = 'Contexto preenchido a partir do convite (nenhuma nota de contexto encontrada no Obsidian).';
+    }
+    broadcastToPanelWindows(IPC.sessionResetEvent, session);
+    broadcastToPanelWindows(IPC.contextEvent, getContext());
+    return { ok: true, path: notePath ?? undefined, message };
+  });
 
   // --- Settings ---
   ipcMain.handle(IPC.settingsGet, () => getSettings());

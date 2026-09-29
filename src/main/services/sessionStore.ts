@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import { getDataDir } from '../config';
+import { getContext } from './meetingContext';
+import { buildMeetingNote } from './obsidianMarkdown';
 import type { AssistantMessage, MeetingSession, TranscriptLine } from '../../shared/types';
 
 let active: MeetingSession | null = null;
@@ -64,6 +66,17 @@ export function updateNotes(notes: string): void {
   persistToDisk(getActiveSession());
 }
 
+/** Merges bookkeeping fields (Obsidian note path, review, calendar event) into a session and saves it. */
+export function patchSession(session: MeetingSession, patch: Partial<Pick<MeetingSession, 'obsidianNotePath' | 'review' | 'calendarEvent' | 'title'>>): void {
+  Object.assign(session, patch);
+  persistToDisk(session);
+}
+
+/** Whether there's anything in the session worth saving. */
+export function hasContent(session: MeetingSession): boolean {
+  return session.transcript.length > 0 || session.notes.trim().length > 0 || session.assistantLog.length > 0;
+}
+
 function persistToDisk(session: MeetingSession): void {
   try {
     const dir = ensureDataDir();
@@ -74,16 +87,7 @@ function persistToDisk(session: MeetingSession): void {
   }
 }
 
+/** Same Markdown as the Obsidian note, so a copied export carries the briefing, review and assistant log too. */
 export function exportSessionMarkdown(session: MeetingSession): string {
-  const lines: string[] = [];
-  lines.push(`# Reuniao - ${session.title}`, '');
-  lines.push('## Transcricao', '');
-  for (const line of session.transcript) {
-    const who = line.speaker === 'you' ? 'Voce' : 'Outros';
-    const time = new Date(line.timestamp).toLocaleTimeString('pt-BR');
-    lines.push(`**[${time}] ${who}:** ${line.text}`);
-    if (line.translation) lines.push(`> _${line.translation}_`);
-  }
-  lines.push('', '## Anotacoes', '', session.notes || '_(vazio)_');
-  return lines.join('\n');
+  return buildMeetingNote(session, getContext());
 }

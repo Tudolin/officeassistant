@@ -61,6 +61,20 @@ export const IPC = {
   notesEvent: 'session:notes-event', // main -> broadcast, notes changed elsewhere
   sessionResetEvent: 'session:reset-event', // main -> broadcast, new meeting started
 
+  // Obsidian vault
+  obsidianListContexts: 'obsidian:list-contexts',
+  obsidianLoadContext: 'obsidian:load-context',
+  obsidianExportMeeting: 'obsidian:export-meeting',
+  obsidianReviewMeeting: 'obsidian:review-meeting',
+  obsidianOpen: 'obsidian:open',
+  obsidianSetup: 'obsidian:setup',
+
+  // Calendars (iCal feeds)
+  calendarUpcoming: 'calendar:upcoming',
+  calendarPrepare: 'calendar:prepare', // event -> briefing note in the vault
+  calendarStartMeeting: 'calendar:start-meeting', // event -> new meeting with its briefing loaded
+  calendarJoin: 'calendar:join', // opens the event's Teams/Meet/Zoom link in the default browser
+
   // Settings
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
