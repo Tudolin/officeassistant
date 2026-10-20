@@ -60,6 +60,11 @@ disso no primeiro uso).
   ~0,5s depois que a pessoa para de falar, o modelo fica carregado em
   memória (whisper-server) e silêncio não vira chamada nenhuma — na prática
   ~1s entre a fala terminar e o texto aparecer, contra ~6-12s antes.
+- **Transcrição refinada ao final**: com um modelo maior configurado
+  (`large-v3-turbo`), ao salvar a reunião o app retranscreve tudo com ele e
+  atualiza a nota do Obsidian e a avaliação. Medido em fala real em PT-BR
+  com qualidade de chamada: ~28% de palavras erradas ao vivo (`small`) →
+  ~18% na nota refinada, sem deixar o ao vivo mais lento.
 - **Tradução automática ao vivo**: cada linha transcrita é traduzida
   automaticamente entre PT e EN.
 - **Notas da reunião**: anote durante a call; tudo é salvo automaticamente

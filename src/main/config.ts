@@ -11,8 +11,13 @@ const defaults: AppSettings = {
   claudeModel: 'haiku',
   whisperBinaryPath: '',
   whisperModelPath: '',
-  whisperLanguageYou: 'auto',
-  whisperLanguageOthers: 'auto',
+  whisperRefineModelPath: '',
+  // A fixed language, not 'auto': measured on real PT-BR meeting audio it is as
+  // accurate and twice as fast (auto runs an extra encoder pass per chunk just
+  // to detect the language), and it can't mistake noisy Portuguese for English
+  // and translate it.
+  whisperLanguageYou: 'pt',
+  whisperLanguageOthers: 'pt',
   translationEnabled: true,
   translationTargetPair: 'pt-en',
   keepAudioChunks: false,

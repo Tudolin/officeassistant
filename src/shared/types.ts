@@ -5,6 +5,9 @@ export type PoppablePanelId = Exclude<PanelId, 'settings'>;
 
 export type WhisperLang = 'auto' | 'pt' | 'en';
 
+/** ggml model files the setup wizard can download (ggml-<name>.bin on Hugging Face). */
+export type WhisperModelName = 'tiny' | 'base' | 'small' | 'medium' | 'large-v3-turbo-q5_0';
+
 export type OverlayPositionPreset = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'custom';
 
 export interface WindowBounds {
@@ -35,6 +38,12 @@ export interface AppSettings {
   claudeModel: string;
   whisperBinaryPath: string;
   whisperModelPath: string;
+  /**
+   * Optional bigger model (e.g. ggml-large-v3-turbo) that re-transcribes the
+   * meeting once it is saved, for the Obsidian note and the review. Empty =
+   * off. Live transcription keeps using whisperModelPath.
+   */
+  whisperRefineModelPath: string;
   /** Transcription language for your own microphone audio. */
   whisperLanguageYou: WhisperLang;
   /** Transcription language for the other participants (system audio loopback). */
@@ -52,9 +61,7 @@ export interface AppSettings {
   whisperServerEnabled: boolean;
   /**
    * Greedy decoding (best-of 1, beam 1, no temperature fallback, no carried
-   * text context) and an audio context sized to the chunk instead of the full
-   * 30s window. Roughly halves transcription time; costs a little accuracy on
-   * hard audio.
+   * text context). Faster per chunk; costs a little accuracy on hard audio.
    */
   fastWhisper: boolean;
   /**

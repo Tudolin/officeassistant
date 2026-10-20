@@ -1,5 +1,6 @@
 import type { SetupApi, SetupProgress } from '../../preload/setupPreload';
 import type { RequirementStatus } from '../../main/services/requirements';
+import type { WhisperModelName } from '../../shared/types';
 
 declare global {
   interface Window {
@@ -130,9 +131,27 @@ function renderRequirement(req: RequirementStatus): HTMLElement {
     }
 
     if (req.id === 'whisper-model') {
-      const btn = actionButton('Baixar modelo "base" (~150 MB)', () => {
+      // "base" used to be offered here, but it transcribes Portuguese meeting
+      // audio badly enough to derail the whole pipeline. "small" transcribes
+      // live; large-v3-turbo is far more accurate but too slow per chunk on a
+      // CPU, so it refines the transcript once the meeting is saved.
+      const models: Array<[WhisperModelName, string]> = [['small', 'Baixar modelo "small" (~470 MB)']];
+      for (const [model, label] of models) {
+        const btn = actionButton(label, () => {
+          withBusyButton(btn, 'Baixando...', async () => {
+            const result = await api.downloadWhisperModel(model);
+            if (!result.ok) alert(`Falha ao baixar: ${result.error}`);
+            await refresh();
+          });
+        });
+        actions.appendChild(btn);
+      }
+    }
+
+    if (req.id === 'whisper-refine-model') {
+      const btn = actionButton('Baixar "large-v3-turbo" (~550 MB)', () => {
         withBusyButton(btn, 'Baixando...', async () => {
-          const result = await api.downloadWhisperModel('base');
+          const result = await api.downloadWhisperModel('large-v3-turbo-q5_0');
           if (!result.ok) alert(`Falha ao baixar: ${result.error}`);
           await refresh();
         });

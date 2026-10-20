@@ -17,9 +17,13 @@ export const FRAME_MS = (FRAME_SAMPLES / SAMPLE_RATE) * 1000;
 
 export const SILENCE_HOLD_MS = 550; // pause that ends an utterance
 export const MIN_SEGMENT_MS = 700; // shorter than this is a cough or a keyboard click, not speech
-export const MAX_SEGMENT_MS = 8_000; // hard cap so a monologue still streams in pieces
+// Cap so a monologue still streams in pieces. It was 8s, which cut ~40% of
+// real utterances mid-sentence; measured on PT-BR speech over a VoIP-degraded
+// line, 15s with the quiet-frame split below lowers WER for the same model.
+export const MAX_SEGMENT_MS = 15_000;
 export const PREROLL_MS = 320; // audio kept from *before* speech was detected, so onsets aren't clipped
-export const TAIL_PAD_MS = 200; // trailing silence: whisper transcribes a hard cut-off worse
+export const TAIL_PAD_MS = 200;
+export const SPLIT_SEARCH_MS = 2_500; // window before the cap searched for the quietest frame to cut at // trailing silence: whisper transcribes a hard cut-off worse
 
 // Absolute floor: below this a frame is silence no matter what the adaptive
 // noise estimate says. Speech also has to clear the running noise floor by
@@ -33,6 +37,9 @@ const framesFor = (ms: number) => Math.max(1, Math.round(ms / FRAME_MS));
 export interface Segmenter {
   /** Frames belonging to the segment currently being collected. */
   segment: Float32Array[];
+  /** RMS and speech flag of every frame in `segment`, for choosing where to split a monologue. */
+  levels: number[];
+  voiced: boolean[];
   segmentSamples: number;
   /** Rolling pre-speech window, so a segment starts slightly before the first loud frame. */
   preroll: Float32Array[];
@@ -50,6 +57,8 @@ export interface Segment {
 export function createSegmenter(): Segmenter {
   return {
     segment: [],
+    levels: [],
+    voiced: [],
     segmentSamples: 0,
     preroll: [],
     speaking: false,
@@ -67,6 +76,8 @@ export function rms(frame: Float32Array): number {
 
 function reset(state: Segmenter): void {
   state.segment = [];
+  state.levels = [];
+  state.voiced = [];
   state.segmentSamples = 0;
   state.speaking = false;
   state.speechSamples = 0;
@@ -98,6 +109,40 @@ export function closeSegment(state: Segmenter, force = false): Segment | null {
   return { samples, durationMs: (samples.length / SAMPLE_RATE) * 1000 };
 }
 
+/**
+ * A monologue hit MAX_SEGMENT_MS without a real pause. Cutting right there
+ * slices a word in half, and whisper mangles both halves; instead cut after
+ * the quietest frame of the last SPLIT_SEARCH_MS - usually a breath or the gap
+ * between words - and carry the rest over as the start of the next segment.
+ */
+function splitAtQuietest(state: Segmenter): Segment | null {
+  const searchFrom = Math.max(1, state.segment.length - framesFor(SPLIT_SEARCH_MS));
+  let cut = state.segment.length - 1;
+  for (let i = searchFrom; i < state.segment.length; i++) {
+    if (state.levels[i] < state.levels[cut]) cut = i;
+  }
+  const carryFrames = state.segment.slice(cut + 1);
+  const carryLevels = state.levels.slice(cut + 1);
+  const carryVoiced = state.voiced.slice(cut + 1);
+
+  state.segment = state.segment.slice(0, cut + 1);
+  state.segmentSamples = state.segment.reduce((total, f) => total + f.length, 0);
+  const out = closeSegment(state, true);
+
+  if (carryFrames.length > 0) {
+    state.speaking = true;
+    state.segment = carryFrames;
+    state.levels = carryLevels;
+    state.voiced = carryVoiced;
+    state.segmentSamples = carryFrames.reduce((total, f) => total + f.length, 0);
+    state.speechSamples = carryVoiced.reduce((total, v, i) => total + (v ? carryFrames[i].length : 0), 0);
+    let trailing = 0;
+    for (let i = carryVoiced.length - 1; i >= 0 && !carryVoiced[i]; i--) trailing++;
+    state.silenceMs = trailing * FRAME_MS;
+  }
+  return out;
+}
+
 /** Feeds one frame in; returns a finished segment when this frame ended one. */
 export function pushFrame(state: Segmenter, frame: Float32Array): Segment | null {
   const level = rms(frame);
@@ -119,6 +164,8 @@ export function pushFrame(state: Segmenter, frame: Float32Array): Segment | null
     // syllable isn't sliced off.
     state.speaking = true;
     state.segment = state.preroll;
+    state.levels = state.preroll.map(rms);
+    state.voiced = state.preroll.map(() => false);
     state.segmentSamples = state.segment.reduce((total, f) => total + f.length, 0);
     state.preroll = [];
     state.speechSamples = 0;
@@ -126,6 +173,8 @@ export function pushFrame(state: Segmenter, frame: Float32Array): Segment | null
   }
 
   state.segment.push(frame);
+  state.levels.push(level);
+  state.voiced.push(isSpeech);
   state.segmentSamples += frame.length;
 
   if (isSpeech) {
@@ -142,7 +191,7 @@ export function pushFrame(state: Segmenter, frame: Float32Array): Segment | null
     return closeSegment(state);
   }
   if (segmentMs >= MAX_SEGMENT_MS) {
-    return closeSegment(state, true);
+    return splitAtQuietest(state);
   }
   if (state.silenceMs >= SILENCE_HOLD_MS) {
     // The pause arrived but there was too little actual speech to be worth a

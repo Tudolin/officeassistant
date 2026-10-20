@@ -4,13 +4,14 @@ import fs from 'fs';
 import { pcm16ToWav } from './wav';
 import { transcribeWavFile } from './whisper';
 import { ensureServer, isServerRunning, resetServerState, stopServer, transcribeViaServer } from './whisperServer';
-import { buildWhisperPrompt } from './meetingContext';
+import { buildWhisperPrompt, getContext } from './meetingContext';
+import { isKnownHallucination, needsLanguageRetry, normalizeDetectedLanguage, type SpokenLang } from './languageGuard';
 import { getSettings } from '../config';
-import type { SpeakerTag, TranscriptLine } from '../../shared/types';
+import type { SpeakerTag, TranscriptLine, WhisperLang } from '../../shared/types';
 
 const SAMPLE_RATE = 16_000;
 
-type TranscriptListener = (line: TranscriptLine) => void;
+type TranscriptListener = (line: TranscriptLine, wav: Buffer) => void;
 type HeartbeatListener = (info: { speaker: SpeakerTag; timestamp: number; hadSpeech: boolean; latencyMs?: number }) => void;
 type DiagnosticListener = (message: string) => void;
 
@@ -27,9 +28,23 @@ const queues: Record<SpeakerTag, Promise<void>> = {
   others: Promise.resolve(),
 };
 
+// Last PT/EN language each speaker was confidently transcribed in. A chunk
+// that "auto" misdetects as some third language is redone in this one: people
+// rarely switch language mid-meeting, so the previous chunk is the best guess.
+const lastLanguage: Partial<Record<SpeakerTag, SpokenLang>> = {};
+
+function fallbackLanguage(speaker: SpeakerTag): SpokenLang {
+  const remembered = lastLanguage[speaker];
+  if (remembered) return remembered;
+  const answerLanguage = getContext().answerLanguage;
+  return answerLanguage === 'en' ? 'en' : 'pt';
+}
+
 export function setTranscriptionEnabled(value: boolean): void {
   enabled = value;
   if (value) {
+    delete lastLanguage.you;
+    delete lastLanguage.others;
     // Load the model into the warm server now, while the user is still getting
     // the meeting started - otherwise the first chunk of real speech pays the
     // one-off model load (~1-3s for base, more for medium) on top of its own
@@ -104,7 +119,7 @@ export function isWhisperServerActive(): boolean {
 export interface ChunkMeta {
   /** Date.now() when the capture side closed this segment. */
   capturedAt: number;
-  /** Audio length in ms, used to size whisper's encoder context. */
+  /** Audio length in ms (informational: whisper always encodes the full 30s window). */
   durationMs: number;
 }
 
@@ -118,37 +133,54 @@ export function ingestPcmChunk(speaker: SpeakerTag, pcmBuffer: Buffer, meta?: Ch
   for (const waiter of chunkWaiters.splice(0)) waiter();
 
   const capturedAt = meta?.capturedAt ?? Date.now();
-  const durationMs = meta?.durationMs ?? (pcmBuffer.length / 2 / SAMPLE_RATE) * 1000;
 
   queues[speaker] = queues[speaker].then(async () => {
     const settings = getSettings();
-    const language = speaker === 'you' ? settings.whisperLanguageYou : settings.whisperLanguageOthers;
+    const configured = speaker === 'you' ? settings.whisperLanguageYou : settings.whisperLanguageOthers;
     const prompt = buildWhisperPrompt();
     const wav = pcm16ToWav(pcmBuffer, SAMPLE_RATE, 1);
+    let wavPath: string | null = null;
 
-    try {
-      let text: string | null = null;
-
-      // Warm server first: the model is already resident, so this skips both a
-      // process spawn and a model load. Writing the WAV to disk is skipped too
-      // (unless the user asked to keep chunks for debugging) - it only existed
-      // because whisper-cli can't read audio from stdin.
+    // Warm server first: the model is already resident, so this skips both a
+    // process spawn and a model load. Writing the WAV to disk is skipped too
+    // (unless the user asked to keep chunks for debugging) - it only existed
+    // because whisper-cli can't read audio from stdin.
+    const transcribe = async (language: WhisperLang) => {
       try {
-        text = await transcribeViaServer(wav, { language, prompt, durationMs });
+        const result = await transcribeViaServer(wav, { language, prompt });
+        if (result) return result;
       } catch (err) {
         console.warn('[audioPipeline] whisper-server failed, falling back to CLI:', (err as Error).message);
-        text = null;
       }
-
-      if (text === null) {
-        const wavPath = path.join(os.tmpdir(), `meeting-copilot-${speaker}-${Date.now()}.wav`);
+      if (!wavPath) {
+        wavPath = path.join(os.tmpdir(), `meeting-copilot-${speaker}-${Date.now()}.wav`);
         fs.writeFileSync(wavPath, wav);
-        ({ text } = await transcribeWavFile(wavPath, language, { prompt, durationMs }));
-      } else if (settings.keepAudioChunks) {
-        fs.writeFileSync(path.join(os.tmpdir(), `meeting-copilot-${speaker}-${Date.now()}.wav`), wav);
+      }
+      return transcribeWavFile(wavPath, language, { prompt, keepWav: true });
+    };
+
+    try {
+      let { text, detectedLanguage } = await transcribe(configured);
+      let language: SpokenLang | null = configured === 'auto' ? null : configured;
+
+      if (configured === 'auto') {
+        const detected = normalizeDetectedLanguage(detectedLanguage);
+        if (needsLanguageRetry(detected, text)) {
+          // "Automático (PT/EN)" has to mean PT or EN: redo the chunk in the
+          // speaker's language instead of keeping French/Chinese gibberish.
+          language = fallbackLanguage(speaker);
+          ({ text } = await transcribe(language));
+        } else if (detected === 'pt' || detected === 'en') {
+          language = detected;
+        }
       }
 
       const cleaned = cleanTranscript(text);
+      if (cleaned && language) lastLanguage[speaker] = language;
+      if (settings.keepAudioChunks && !wavPath) {
+        fs.writeFileSync(path.join(os.tmpdir(), `meeting-copilot-${speaker}-${Date.now()}.wav`), wav);
+      }
+
       const latencyMs = Date.now() - capturedAt;
       heartbeatListener?.({ speaker, timestamp: Date.now(), hadSpeech: !!cleaned, latencyMs });
       if (!cleaned) return;
@@ -157,20 +189,22 @@ export function ingestPcmChunk(speaker: SpeakerTag, pcmBuffer: Buffer, meta?: Ch
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         timestamp: Date.now(),
         speaker,
-        language: language === 'auto' ? 'unknown' : language,
+        language: language ?? 'unknown',
         text: cleaned,
         latencyMs,
       };
-      listener?.(line);
+      listener?.(line, wav);
     } catch (err) {
       const message = `Transcrição falhou (${speaker === 'you' ? 'Você' : 'Outros'}): ${(err as Error).message}`;
       console.error('[audioPipeline]', message);
       diagnosticListener?.(message);
+    } finally {
+      if (wavPath && !settings.keepAudioChunks) fs.rm(wavPath, { force: true }, () => undefined);
     }
   });
 }
 
-function cleanTranscript(raw: string): string {
+export function cleanTranscript(raw: string): string {
   const text = raw.replace(/\[[^\]]*\]/g, '').trim();
   // Filter whisper.cpp's common "silence" hallucinations on empty/near-silent chunks.
   const noise = ['', '.', '...', 'you', 'thank you.', '[BLANK_AUDIO]'];
@@ -178,5 +212,6 @@ function cleanTranscript(raw: string): string {
   // A chunk that is nothing but a non-speech annotation - "(whistling)",
   // "(música)", "(applause)" - is background noise, not something anyone said.
   if (/^\([^)]*\)$/.test(text)) return '';
+  if (isKnownHallucination(text)) return '';
   return text;
 }

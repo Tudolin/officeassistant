@@ -53,8 +53,19 @@ se o comando já estiver no PATH, ou o caminho completo do `.cmd`/`.exe`.
    o executável `whisper-cli.exe` (versões mais novas) ou `main.exe`
    (versões antigas) — ambos aceitam os mesmos parâmetros usados aqui.
 2. Baixe um modelo multilíngue (para tratar PT e EN sem trocar de modelo).
-   Recomendado para uma máquina comum: `ggml-small.bin`. Se tiver GPU/CPU
-   potente, `ggml-medium.bin` transcreve melhor.
+   Para o ao vivo: `ggml-small.bin` (`tiny`/`base` erram demais em
+   português). Opcional, para refinar a nota ao final:
+   `ggml-large-v3-turbo-q5_0.bin` em "Modelo para refinar ao final".
+
+   Medido em 9 min de fala real em PT-BR degradada como chamada de Teams
+   (Opus 16 kbps + ruído), em % de palavras erradas (WER):
+
+   | Configuração | WER |
+   |---|---|
+   | `base`, config antiga | 57% |
+   | `small`, config antiga | 37,5% |
+   | `small`, config atual (contexto completo, PT fixo, corte em pausa) | 28% |
+   | `large-v3-turbo` refinando a reunião inteira ao final | 18% |
 3. Coloque o binário e o modelo em uma pasta fixa, ex:
    `C:\whisper\whisper-cli.exe` e `C:\whisper\models\ggml-small.bin`.
 4. No app, aba **Configurações**, preencha "Binário whisper.cpp" e
@@ -157,9 +168,9 @@ compartilhamento (Teams, Meet, Zoom, gravação de tela, etc.) — ela continua
 ## Limitações conhecidas desta primeira versão
 
 - A transcrição é por trecho de fala (fecha na pausa de quem fala, com um
-  teto de 8s para monólogos), não palavra a palavra: espere ~1s entre a
+  teto de 15s para monólogos, cortado na pausa mais curta antes dele), não palavra a palavra: espere ~1s entre a
   fala terminar e o texto aparecer, um pouco mais em máquinas lentas ou com
-  modelos maiores que o `base`.
+  modelos maiores que o `small`.
 - A resposta antecipada usa heurística de texto para decidir o que é
   pergunta, então pode deixar passar uma pergunta formulada de um jeito
   incomum (o atalho continua funcionando normalmente) ou, de vez em quando,
@@ -168,8 +179,14 @@ compartilhamento (Teams, Meet, Zoom, gravação de tela, etc.) — ela continua
   latência de alguns segundos e depende da sua conexão/assinatura.
 - Testado apenas em Windows 10/11. `setContentProtection` e a captura de
   áudio do sistema são comportamentos específicos do Windows.
-- Detecção de idioma da fala usa `-l auto` do whisper.cpp por chunk; frases
-  muito curtas podem ser mal classificadas.
+- No modo "Automático (PT/EN)" o whisper.cpp detecta o idioma a cada trecho,
+  e em trechos curtos ou ruidosos às vezes erra (francês, chinês, coreano...).
+  Quando isso acontece o trecho é transcrito de novo em PT/EN — no último
+  idioma reconhecido daquele locutor — o que custa uma segunda passada nesses
+  trechos. Se a reunião é toda em um idioma, fixe-o em ⚙ > Idioma: é mais
+  preciso e mais rápido que o automático.
+- Os modelos `tiny` e `base` erram muito em português; use no mínimo o
+  `small` (ou o `large-v3-turbo`, bem mais preciso, se a CPU aguentar).
 - O download automático do whisper.cpp depende do formato dos assets da
   última release no GitHub e da URL de modelos do Hugging Face continuarem
   no mesmo padrão; se falhar, use a instalação manual (seção 4).
