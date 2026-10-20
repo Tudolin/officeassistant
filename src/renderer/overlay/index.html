@@ -164,6 +164,8 @@
             <h3>Transcrição (whisper.cpp)</h3>
             <label>Binário whisper.cpp<input id="cfgWhisperBin" type="text" placeholder="C:\\whisper\\whisper-cli.exe" /></label>
             <label>Modelo whisper (.bin)<input id="cfgWhisperModel" type="text" placeholder="C:\\whisper\\models\\ggml-small.bin" /></label>
+            <label>Modelo para refinar ao final (opcional)<input id="cfgWhisperRefineModel" type="text" placeholder="C:\\whisper\\models\\ggml-large-v3-turbo-q5_0.bin" /></label>
+            <p class="hint">Ao salvar a reunião (ou clicar em Nova reunião), retranscreve tudo com este modelo maior e atualiza a nota do Obsidian e a avaliação. Não afeta a velocidade ao vivo. Deixe vazio para desligar.</p>
             <label>Idioma - Você (microfone)
               <select id="cfgWhisperLangYou">
                 <option value="pt">Português</option>

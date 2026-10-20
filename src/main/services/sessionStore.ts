@@ -77,6 +77,30 @@ export function hasContent(session: MeetingSession): boolean {
   return session.transcript.length > 0 || session.notes.trim().length > 0 || session.assistantLog.length > 0;
 }
 
+/** Where a session's per-line audio waits for the post-meeting refinement pass. */
+export function sessionAudioDir(session: MeetingSession): string {
+  return path.join(ensureDataDir(), `${session.id}-audio`);
+}
+
+export function lineAudioPath(session: MeetingSession, line: TranscriptLine): string {
+  return path.join(sessionAudioDir(session), `${line.id}.wav`);
+}
+
+/** Keeps the audio behind a transcript line so transcriptRefiner can redo it with a bigger model. */
+export function saveLineAudio(line: TranscriptLine, wav: Buffer): void {
+  try {
+    const session = getActiveSession();
+    fs.mkdirSync(sessionAudioDir(session), { recursive: true });
+    fs.writeFileSync(lineAudioPath(session, line), wav);
+  } catch (err) {
+    console.error('[sessionStore] failed to keep line audio:', (err as Error).message);
+  }
+}
+
+export function persistSession(session: MeetingSession): void {
+  persistToDisk(session);
+}
+
 function persistToDisk(session: MeetingSession): void {
   try {
     const dir = ensureDataDir();

@@ -4,7 +4,7 @@ import { systemPreferences } from 'electron';
 import { getSettings } from '../config';
 import { askClaude } from './claudeCli';
 
-export type RequirementId = 'claude-cli' | 'claude-login' | 'whisper-binary' | 'whisper-model' | 'microphone';
+export type RequirementId = 'claude-cli' | 'claude-login' | 'whisper-binary' | 'whisper-model' | 'whisper-refine-model' | 'microphone';
 
 export interface RequirementStatus {
   id: RequirementId;
@@ -99,8 +99,21 @@ export function checkWhisperModel(): RequirementStatus {
     detail: !exists
       ? 'Não configurado ou arquivo não encontrado.'
       : weak
-        ? `${settings.whisperModelPath} - modelo pequeno demais: transcreve português com muitos erros. Baixe o "small" ou o "large-v3-turbo".`
+        ? `${settings.whisperModelPath} - modelo pequeno demais: transcreve português com muitos erros. Baixe o "small".`
         : settings.whisperModelPath,
+  };
+}
+
+export function checkWhisperRefineModel(): RequirementStatus {
+  const settings = getSettings();
+  const ok = !!settings.whisperRefineModelPath && fs.existsSync(settings.whisperRefineModelPath);
+  return {
+    id: 'whisper-refine-model',
+    label: '(Opcional) Modelo maior para refinar a transcrição ao final',
+    ok,
+    detail: ok
+      ? settings.whisperRefineModelPath
+      : 'Não configurado. Com ele, a nota da reunião é retranscrita com bem menos erros (medido: ~28% -> ~20% de palavras erradas).',
   };
 }
 
@@ -129,5 +142,5 @@ export function checkMicrophone(): RequirementStatus {
 
 export async function checkAllRequirements(): Promise<RequirementStatus[]> {
   const [claudeCli, claudeLogin] = await Promise.all([checkClaudeCli(), checkClaudeLogin()]);
-  return [claudeCli, claudeLogin, checkWhisperBinary(), checkWhisperModel(), checkMicrophone()];
+  return [claudeCli, claudeLogin, checkWhisperBinary(), checkWhisperModel(), checkWhisperRefineModel(), checkMicrophone()];
 }

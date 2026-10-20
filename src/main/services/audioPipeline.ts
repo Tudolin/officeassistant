@@ -11,7 +11,7 @@ import type { SpeakerTag, TranscriptLine, WhisperLang } from '../../shared/types
 
 const SAMPLE_RATE = 16_000;
 
-type TranscriptListener = (line: TranscriptLine) => void;
+type TranscriptListener = (line: TranscriptLine, wav: Buffer) => void;
 type HeartbeatListener = (info: { speaker: SpeakerTag; timestamp: number; hadSpeech: boolean; latencyMs?: number }) => void;
 type DiagnosticListener = (message: string) => void;
 
@@ -193,7 +193,7 @@ export function ingestPcmChunk(speaker: SpeakerTag, pcmBuffer: Buffer, meta?: Ch
         text: cleaned,
         latencyMs,
       };
-      listener?.(line);
+      listener?.(line, wav);
     } catch (err) {
       const message = `Transcrição falhou (${speaker === 'you' ? 'Você' : 'Outros'}): ${(err as Error).message}`;
       console.error('[audioPipeline]', message);
@@ -204,7 +204,7 @@ export function ingestPcmChunk(speaker: SpeakerTag, pcmBuffer: Buffer, meta?: Ch
   });
 }
 
-function cleanTranscript(raw: string): string {
+export function cleanTranscript(raw: string): string {
   const text = raw.replace(/\[[^\]]*\]/g, '').trim();
   // Filter whisper.cpp's common "silence" hallucinations on empty/near-silent chunks.
   const noise = ['', '.', '...', 'you', 'thank you.', '[BLANK_AUDIO]'];

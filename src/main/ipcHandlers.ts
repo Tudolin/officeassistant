@@ -22,10 +22,12 @@ import {
   getRecentTranscript,
   hasContent,
   patchSession,
+  saveLineAudio,
   startNewMeeting,
   updateNotes,
   updateTranscriptLine,
 } from './services/sessionStore';
+import { isRefineEnabled, refineSession } from './services/transcriptRefiner';
 import {
   cleanInviteText,
   createContextNoteFromEvent,
@@ -95,16 +97,40 @@ async function obsidianCall<T extends object>(fn: () => T | Promise<T>): Promise
  */
 function beginNewMeeting(): MeetingSession {
   const previous = getActiveSession();
-  if (getSettings().obsidianAutoExport && hasContent(previous) && isVaultConfigured()) {
+  const exportIt = getSettings().obsidianAutoExport && hasContent(previous) && isVaultConfigured();
+  if (exportIt) {
     try {
       patchSession(previous, { obsidianNotePath: exportMeetingToVault(previous) });
     } catch (err) {
       console.error('[obsidian] auto-export failed:', (err as Error).message);
     }
   }
+  refineInBackground(previous, exportIt);
   resetAutoAnswer();
   resetTranslationQueue();
   return startNewMeeting();
+}
+
+function notify(level: 'info' | 'error', message: string): void {
+  broadcastToPanelWindows(IPC.diagnosticEvent, { level, message, timestamp: Date.now() });
+}
+
+/**
+ * Re-transcribes a finished meeting with the refine model and, if it was
+ * exported, rewrites its note. Runs after the quick export so the note exists
+ * right away and only gets better once the big model is done.
+ */
+function refineInBackground(session: MeetingSession, reexport: boolean): void {
+  if (!isRefineEnabled() || session.transcript.length === 0) return;
+  notify('info', 'Refinando a transcrição com o modelo maior... a nota é atualizada quando terminar.');
+  refineSession(session)
+    .then((changed) => {
+      if (reexport && session.obsidianNotePath && isVaultConfigured()) {
+        patchSession(session, { obsidianNotePath: exportMeetingToVault(session) });
+      }
+      notify('info', `Transcrição refinada (${changed} linha(s) corrigida(s)).`);
+    })
+    .catch((err) => notify('error', `Refino da transcrição falhou: ${(err as Error).message}`));
 }
 
 export function registerIpcHandlers(): void {
@@ -248,8 +274,9 @@ export function registerIpcHandlers(): void {
     });
   });
 
-  onTranscriptLine((line: TranscriptLine) => {
+  onTranscriptLine((line: TranscriptLine, wav: Buffer) => {
     addTranscriptLine(line);
+    if (isRefineEnabled()) saveLineAudio(line, wav);
     broadcastToPanelWindows(IPC.transcriptEvent, line);
     // Start answering before the user asks - see services/autoAnswer.
     considerTranscriptLine(line);
@@ -317,6 +344,7 @@ export function registerIpcHandlers(): void {
       const session = getActiveSession();
       const notePath = exportMeetingToVault(session);
       patchSession(session, { obsidianNotePath: notePath });
+      refineInBackground(session, true);
       return { path: notePath };
     })
   );
@@ -324,6 +352,12 @@ export function registerIpcHandlers(): void {
     const session = getActiveSession();
     const context = getContext();
     try {
+      // The review judges what was said word by word - give it the refined
+      // transcript, not the live one, when a refine model is configured.
+      if (isRefineEnabled()) {
+        notify('info', 'Refinando a transcrição antes da avaliação...');
+        await refineSession(session);
+      }
       const review = await reviewMeeting(session, context);
       patchSession(session, { review });
       let notePath: string | undefined;

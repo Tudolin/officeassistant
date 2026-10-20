@@ -718,11 +718,12 @@ function applyGlassOpacity(opacity: number): void {
 }
 
 function initSettings(): void {
-  const fields: Record<keyof Pick<AppSettings, 'claudeCliPath' | 'claudeModel' | 'whisperBinaryPath' | 'whisperModelPath' | 'dataDir'>, HTMLInputElement> = {
+  const fields: Record<keyof Pick<AppSettings, 'claudeCliPath' | 'claudeModel' | 'whisperBinaryPath' | 'whisperModelPath' | 'whisperRefineModelPath' | 'dataDir'>, HTMLInputElement> = {
     claudeCliPath: $('cfgClaudeCli'),
     claudeModel: $('cfgClaudeModel'),
     whisperBinaryPath: $('cfgWhisperBin'),
     whisperModelPath: $('cfgWhisperModel'),
+    whisperRefineModelPath: $('cfgWhisperRefineModel'),
     dataDir: $('cfgDataDir'),
   };
   const langYou = $<HTMLSelectElement>('cfgWhisperLangYou');
@@ -756,6 +757,7 @@ function initSettings(): void {
       fields.claudeModel.value = settings.claudeModel;
       fields.whisperBinaryPath.value = settings.whisperBinaryPath;
       fields.whisperModelPath.value = settings.whisperModelPath;
+      fields.whisperRefineModelPath.value = settings.whisperRefineModelPath;
       fields.dataDir.value = settings.dataDir;
       langYou.value = settings.whisperLanguageYou;
       langOthers.value = settings.whisperLanguageOthers;
@@ -809,6 +811,7 @@ function initSettings(): void {
       claudeModel: fields.claudeModel.value.trim(),
       whisperBinaryPath: fields.whisperBinaryPath.value.trim(),
       whisperModelPath: fields.whisperModelPath.value.trim(),
+      whisperRefineModelPath: fields.whisperRefineModelPath.value.trim(),
       dataDir: fields.dataDir.value.trim(),
       whisperLanguageYou: langYou.value as WhisperLang,
       whisperLanguageOthers: langOthers.value as WhisperLang,

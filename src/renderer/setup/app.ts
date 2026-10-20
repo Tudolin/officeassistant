@@ -132,13 +132,10 @@ function renderRequirement(req: RequirementStatus): HTMLElement {
 
     if (req.id === 'whisper-model') {
       // "base" used to be offered here, but it transcribes Portuguese meeting
-      // audio badly enough to derail the whole pipeline. "small" is the
-      // floor; large-v3-turbo is far more accurate for a similar download,
-      // at the cost of a slower encoder on weak CPUs.
-      const models: Array<[WhisperModelName, string]> = [
-        ['small', 'Baixar modelo "small" (~470 MB, recomendado)'],
-        ['large-v3-turbo-q5_0', 'Baixar "large-v3-turbo" (~550 MB, mais preciso, CPU forte)'],
-      ];
+      // audio badly enough to derail the whole pipeline. "small" transcribes
+      // live; large-v3-turbo is far more accurate but too slow per chunk on a
+      // CPU, so it refines the transcript once the meeting is saved.
+      const models: Array<[WhisperModelName, string]> = [['small', 'Baixar modelo "small" (~470 MB)']];
       for (const [model, label] of models) {
         const btn = actionButton(label, () => {
           withBusyButton(btn, 'Baixando...', async () => {
@@ -149,6 +146,17 @@ function renderRequirement(req: RequirementStatus): HTMLElement {
         });
         actions.appendChild(btn);
       }
+    }
+
+    if (req.id === 'whisper-refine-model') {
+      const btn = actionButton('Baixar "large-v3-turbo" (~550 MB)', () => {
+        withBusyButton(btn, 'Baixando...', async () => {
+          const result = await api.downloadWhisperModel('large-v3-turbo-q5_0');
+          if (!result.ok) alert(`Falha ao baixar: ${result.error}`);
+          await refresh();
+        });
+      });
+      actions.appendChild(btn);
     }
 
     if (actions.childElementCount > 0) card.appendChild(actions);
