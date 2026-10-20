@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
 import { IPC } from '../shared/ipc-channels';
 import type { RequirementStatus } from '../main/services/requirements';
+import type { WhisperModelName } from '../shared/types';
 
 function on<T>(channel: string, cb: (payload: T) => void): () => void {
   const handler = (_event: IpcRendererEvent, payload: T) => cb(payload);
@@ -20,7 +21,7 @@ const api = {
   openClaudeLogin: () => ipcRenderer.invoke(IPC.setupOpenClaudeLogin) as Promise<void>,
   downloadWhisperBinary: () =>
     ipcRenderer.invoke(IPC.setupDownloadWhisperBinary) as Promise<{ ok: boolean; path?: string; error?: string }>,
-  downloadWhisperModel: (modelName: 'tiny' | 'base' | 'small' | 'medium') =>
+  downloadWhisperModel: (modelName: WhisperModelName) =>
     ipcRenderer.invoke(IPC.setupDownloadWhisperModel, modelName) as Promise<{ ok: boolean; path?: string; error?: string }>,
   finish: () => ipcRenderer.invoke(IPC.setupFinish) as Promise<void>,
   onProgress: (cb: (progress: SetupProgress) => void) => on<SetupProgress>(IPC.setupProgress, cb),

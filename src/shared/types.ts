@@ -5,6 +5,9 @@ export type PoppablePanelId = Exclude<PanelId, 'settings'>;
 
 export type WhisperLang = 'auto' | 'pt' | 'en';
 
+/** ggml model files the setup wizard can download (ggml-<name>.bin on Hugging Face). */
+export type WhisperModelName = 'tiny' | 'base' | 'small' | 'medium' | 'large-v3-turbo-q5_0';
+
 export type OverlayPositionPreset = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'custom';
 
 export interface WindowBounds {

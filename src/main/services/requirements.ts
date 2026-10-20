@@ -83,14 +83,24 @@ export function checkWhisperBinary(): RequirementStatus {
   };
 }
 
+// tiny/base garble Portuguese badly enough that a meeting transcript becomes
+// unusable (and the assistant answers questions nobody asked), so having one
+// configured is reported as a problem, with the download buttons to fix it.
+const WEAK_MODEL = /ggml-(tiny|base)(\.en)?(-q\d_\d)?\.bin$/i;
+
 export function checkWhisperModel(): RequirementStatus {
   const settings = getSettings();
-  const ok = !!settings.whisperModelPath && fs.existsSync(settings.whisperModelPath);
+  const exists = !!settings.whisperModelPath && fs.existsSync(settings.whisperModelPath);
+  const weak = exists && WEAK_MODEL.test(settings.whisperModelPath);
   return {
     id: 'whisper-model',
     label: 'Modelo whisper (.bin) configurado',
-    ok,
-    detail: ok ? settings.whisperModelPath : 'Não configurado ou arquivo não encontrado.',
+    ok: exists && !weak,
+    detail: !exists
+      ? 'Não configurado ou arquivo não encontrado.'
+      : weak
+        ? `${settings.whisperModelPath} - modelo pequeno demais: transcreve português com muitos erros. Baixe o "small" ou o "large-v3-turbo".`
+        : settings.whisperModelPath,
   };
 }
 

@@ -5,6 +5,7 @@ import os from 'os';
 import { app } from 'electron';
 import AdmZip from 'adm-zip';
 import { getSettings, setSettings } from '../config';
+import type { WhisperModelName } from '../../shared/types';
 
 export type ProgressCallback = (item: 'whisper-binary' | 'whisper-model', received: number, total: number) => void;
 export type LogCallback = (line: string) => void;
@@ -130,7 +131,7 @@ export async function downloadWhisperBinary(onProgress: ProgressCallback): Promi
 
 /** Downloads a ggml multilingual model (default: small) from the official whisper.cpp Hugging Face repo. */
 export async function downloadWhisperModel(
-  modelName: 'tiny' | 'base' | 'small' | 'medium' = 'small',
+  modelName: WhisperModelName = 'small',
   onProgress: ProgressCallback
 ): Promise<string> {
   const url = `${HUGGINGFACE_MODEL_BASE}/ggml-${modelName}.bin`;

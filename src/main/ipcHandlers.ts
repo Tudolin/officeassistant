@@ -66,6 +66,7 @@ import type {
   ObsidianResult,
   PoppablePanelId,
   TranscriptLine,
+  WhisperModelName,
 } from '../shared/types';
 
 /** Every panel-content event (transcript lines, translations, etc.) needs to reach whichever window currently hosts that panel - the main overlay, or a popped-out window. */
@@ -433,7 +434,7 @@ export function registerIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle(IPC.setupDownloadWhisperModel, async (_e, modelName: 'tiny' | 'base' | 'small' | 'medium') => {
+  ipcMain.handle(IPC.setupDownloadWhisperModel, async (_e, modelName: WhisperModelName) => {
     try {
       const path = await downloadWhisperModel(modelName, (item, received, total) =>
         sendToSetup(IPC.setupProgress, { item, received, total })

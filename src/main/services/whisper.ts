@@ -4,9 +4,12 @@ import path from 'path';
 import os from 'os';
 import { getSettings } from '../config';
 import type { WhisperLang } from '../../shared/types';
+import { parseCliDetectedLanguage } from './languageGuard';
 
 export interface WhisperResult {
   text: string;
+  /** ISO code whisper logged for `-l auto` ("auto-detected language: pt"); null otherwise. */
+  detectedLanguage: string | null;
 }
 
 /**
@@ -21,6 +24,8 @@ export interface CliTranscribeOptions {
   prompt?: string;
   /** Length of the chunk, used to size the encoder's audio context. */
   durationMs?: number;
+  /** Leave the WAV on disk afterwards, e.g. because the caller may retry it. */
+  keepWav?: boolean;
 }
 
 export function transcribeWavFile(
@@ -113,12 +118,12 @@ export function transcribeWavFile(
           );
         }
         const text = fs.readFileSync(txtPath, 'utf8').trim();
-        resolve({ text });
+        resolve({ text, detectedLanguage: parseCliDetectedLanguage(stderr) });
       } catch (err) {
         reject(err);
       } finally {
         fs.rm(txtPath, { force: true }, () => undefined);
-        if (!settings.keepAudioChunks) {
+        if (!settings.keepAudioChunks && !options.keepWav) {
           fs.rm(wavPath, { force: true }, () => undefined);
         }
       }
