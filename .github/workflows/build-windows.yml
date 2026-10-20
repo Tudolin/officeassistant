@@ -51,10 +51,16 @@ jobs:
 
       - name: Upload installer as workflow artifact
         uses: actions/upload-artifact@v4
+        # The release below is where the installer is downloaded from; this
+        # copy is a convenience. When the account's artifact storage quota is
+        # full the upload fails, and that must not stop the release.
+        continue-on-error: true
         with:
           name: meeting-copilot-installer
           path: release/*.exe
           if-no-files-found: error
+          # Every build re-publishes the release, so old artifacts only eat quota.
+          retention-days: 3
 
       - name: Publish/update "latest-build" release
         uses: softprops/action-gh-release@v2
