@@ -53,8 +53,19 @@ se o comando já estiver no PATH, ou o caminho completo do `.cmd`/`.exe`.
    o executável `whisper-cli.exe` (versões mais novas) ou `main.exe`
    (versões antigas) — ambos aceitam os mesmos parâmetros usados aqui.
 2. Baixe um modelo multilíngue (para tratar PT e EN sem trocar de modelo).
-   Recomendado para uma máquina comum: `ggml-small.bin`. Se tiver GPU/CPU
-   potente, `ggml-medium.bin` transcreve melhor.
+   Para o ao vivo: `ggml-small.bin` (`tiny`/`base` erram demais em
+   português). Opcional, para refinar a nota ao final:
+   `ggml-large-v3-turbo-q5_0.bin` em "Modelo para refinar ao final".
+
+   Medido em 9 min de fala real em PT-BR degradada como chamada de Teams
+   (Opus 16 kbps + ruído), em % de palavras erradas (WER):
+
+   | Configuração | WER |
+   |---|---|
+   | `base`, config antiga | 57% |
+   | `small`, config antiga | 37,5% |
+   | `small`, config atual (contexto completo, PT fixo, corte em pausa) | 28% |
+   | `large-v3-turbo` refinando a reunião inteira ao final | 18% |
 3. Coloque o binário e o modelo em uma pasta fixa, ex:
    `C:\whisper\whisper-cli.exe` e `C:\whisper\models\ggml-small.bin`.
 4. No app, aba **Configurações**, preencha "Binário whisper.cpp" e
