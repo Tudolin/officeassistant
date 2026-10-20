@@ -157,7 +157,7 @@ compartilhamento (Teams, Meet, Zoom, gravação de tela, etc.) — ela continua
 ## Limitações conhecidas desta primeira versão
 
 - A transcrição é por trecho de fala (fecha na pausa de quem fala, com um
-  teto de 8s para monólogos), não palavra a palavra: espere ~1s entre a
+  teto de 15s para monólogos, cortado na pausa mais curta antes dele), não palavra a palavra: espere ~1s entre a
   fala terminar e o texto aparecer, um pouco mais em máquinas lentas ou com
   modelos maiores que o `small`.
 - A resposta antecipada usa heurística de texto para decidir o que é

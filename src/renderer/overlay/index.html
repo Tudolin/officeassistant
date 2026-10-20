@@ -166,16 +166,16 @@
             <label>Modelo whisper (.bin)<input id="cfgWhisperModel" type="text" placeholder="C:\\whisper\\models\\ggml-small.bin" /></label>
             <label>Idioma - Você (microfone)
               <select id="cfgWhisperLangYou">
-                <option value="auto">Automático (PT/EN)</option>
                 <option value="pt">Português</option>
                 <option value="en">Inglês</option>
+                <option value="auto">Automático (PT/EN) - mais lento, pode confundir</option>
               </select>
             </label>
             <label>Idioma - Outros (áudio do sistema)
               <select id="cfgWhisperLangOthers">
-                <option value="auto">Automático (PT/EN)</option>
                 <option value="pt">Português</option>
                 <option value="en">Inglês</option>
+                <option value="auto">Automático (PT/EN) - mais lento, pode confundir</option>
               </select>
             </label>
             <label class="switch"><input type="checkbox" id="cfgKeepAudio" /><span>Manter arquivos de áudio (debug)</span></label>

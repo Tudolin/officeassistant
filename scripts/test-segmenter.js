@@ -101,10 +101,27 @@ console.log('segmenter:');
 {
   const state = seg.createSegmenter();
   const segments = [];
-  feed(state, SPEECH, 30_000, segments);
-  check('30s monologue is split into pieces', segments.length >= 3, `got ${segments.length}`);
-  const tooLong = segments.filter((s) => s.durationMs > 8_500);
-  check('no piece exceeds the 8s cap', tooLong.length === 0, `${tooLong.length} oversized`);
+  feed(state, SPEECH, 50_000, segments);
+  check('50s monologue is split into pieces', segments.length >= 3, `got ${segments.length}`);
+  const tooLong = segments.filter((s) => s.durationMs > seg.MAX_SEGMENT_MS + 500);
+  check('no piece exceeds the cap', tooLong.length === 0, `${tooLong.length} oversized`);
+}
+
+// 4b. When the cap is hit, the cut lands on the quietest moment just before it
+//     (a breath between words) instead of mid-word, and the audio after the
+//     cut is carried into the next piece rather than lost.
+{
+  const state = seg.createSegmenter();
+  const segments = [];
+  feed(state, SPEECH, seg.MAX_SEGMENT_MS - 1_500, segments);
+  feed(state, ROOM, 300, segments); // too short to count as a pause
+  feed(state, SPEECH, 3_000, segments);
+  feed(state, ROOM, 1_000, segments);
+  check('capped monologue -> two pieces', segments.length === 2, `got ${segments.length}`);
+  const firstMs = segments[0]?.durationMs ?? 0;
+  const expected = seg.MAX_SEGMENT_MS - 1_500 + 300 + seg.TAIL_PAD_MS;
+  check('cut lands in the breath, not at the cap', Math.abs(firstMs - expected) < 400, `first piece ${Math.round(firstMs)}ms, expected ~${expected}ms`);
+  check('speech after the cut is kept', (segments[1]?.durationMs ?? 0) >= 3_000, `second piece ${Math.round(segments[1]?.durationMs ?? 0)}ms`);
 }
 
 // 5. A click/cough is not worth a whisper call.
