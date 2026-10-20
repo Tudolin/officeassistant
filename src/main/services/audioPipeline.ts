@@ -119,7 +119,7 @@ export function isWhisperServerActive(): boolean {
 export interface ChunkMeta {
   /** Date.now() when the capture side closed this segment. */
   capturedAt: number;
-  /** Audio length in ms, used to size whisper's encoder context. */
+  /** Audio length in ms (informational: whisper always encodes the full 30s window). */
   durationMs: number;
 }
 
@@ -133,7 +133,6 @@ export function ingestPcmChunk(speaker: SpeakerTag, pcmBuffer: Buffer, meta?: Ch
   for (const waiter of chunkWaiters.splice(0)) waiter();
 
   const capturedAt = meta?.capturedAt ?? Date.now();
-  const durationMs = meta?.durationMs ?? (pcmBuffer.length / 2 / SAMPLE_RATE) * 1000;
 
   queues[speaker] = queues[speaker].then(async () => {
     const settings = getSettings();
@@ -148,7 +147,7 @@ export function ingestPcmChunk(speaker: SpeakerTag, pcmBuffer: Buffer, meta?: Ch
     // because whisper-cli can't read audio from stdin.
     const transcribe = async (language: WhisperLang) => {
       try {
-        const result = await transcribeViaServer(wav, { language, prompt, durationMs });
+        const result = await transcribeViaServer(wav, { language, prompt });
         if (result) return result;
       } catch (err) {
         console.warn('[audioPipeline] whisper-server failed, falling back to CLI:', (err as Error).message);
@@ -157,7 +156,7 @@ export function ingestPcmChunk(speaker: SpeakerTag, pcmBuffer: Buffer, meta?: Ch
         wavPath = path.join(os.tmpdir(), `meeting-copilot-${speaker}-${Date.now()}.wav`);
         fs.writeFileSync(wavPath, wav);
       }
-      return transcribeWavFile(wavPath, language, { prompt, durationMs, keepWav: true });
+      return transcribeWavFile(wavPath, language, { prompt, keepWav: true });
     };
 
     try {

@@ -174,22 +174,9 @@ export function isServerRunning(): boolean {
   return server?.child != null && server.child.exitCode === null;
 }
 
-/**
- * Audio context in encoder frames (1500 == the full 30s window whisper always
- * pads to). A 4s chunk needs ~200 frames, so asking for the whole window burns
- * encoder time on padding. Sized to the chunk with generous headroom, and never
- * below 512 - lower starts costing accuracy even on short audio.
- */
-function audioContextFor(durationMs: number, fast: boolean): number | null {
-  if (!fast) return null;
-  const frames = Math.ceil((durationMs / 30_000) * 1500 * 1.5);
-  return Math.min(1500, Math.max(512, frames));
-}
-
 export interface ServerTranscribeOptions {
   language: WhisperLang;
   prompt: string;
-  durationMs: number;
   timeoutMs?: number;
 }
 
@@ -202,7 +189,7 @@ export interface ServerTranscribeResult {
 /** Posts one WAV to the warm server. Returns null when no server is available. */
 export async function transcribeViaServer(
   wav: Buffer,
-  { language, prompt, durationMs, timeoutMs = 30_000 }: ServerTranscribeOptions
+  { language, prompt, timeoutMs = 30_000 }: ServerTranscribeOptions
 ): Promise<ServerTranscribeResult | null> {
   const state = ensureServer();
   if (!state) return null;
@@ -212,18 +199,24 @@ export async function transcribeViaServer(
   await state.ready;
   if (!state.child || state.child.exitCode !== null) return null;
 
-  const settings = getSettings();
   const form = new FormData();
   form.append('file', new Blob([new Uint8Array(wav)], { type: 'audio/wav' }), 'chunk.wav');
   // verbose_json rather than plain text: it also reports which language the
   // chunk was decoded as, which is what lets an "auto" chunk that whisper
   // misdetected (French, Indonesian, Chinese...) be retried as PT/EN.
   form.append('response_format', 'verbose_json');
+  // verbose_json otherwise also computes per-language probabilities, which
+  // runs a whole second encoder pass on every chunk; the "language" field
+  // (what the chunk was actually decoded as) is all that's needed.
+  form.append('no_language_probabilities', 'true');
   form.append('temperature', '0.0');
   form.append('language', language);
   if (prompt) form.append('prompt', prompt);
-  const audioCtx = audioContextFor(durationMs, settings.fastWhisper);
-  if (audioCtx) form.append('audio_ctx', String(audioCtx));
+  // No audio_ctx: shrinking the encoder window to the chunk length was a
+  // latency trick, but whisper was trained on the full 30s window and, measured
+  // on real PT-BR speech over a VoIP-degraded line, it silently dropped whole
+  // sentences ("os extremos" for a 20-word utterance) - 37.5% vs 29.7% WER on
+  // ggml-small.
 
   const res = await fetch(`http://127.0.0.1:${state.port}/inference`, {
     method: 'POST',
