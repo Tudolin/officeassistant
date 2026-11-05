@@ -63,6 +63,8 @@ const HALLUCINATIONS = [
   /amara\.org/i,
   /legendas?\s+(pela|por|da)\s+comunidade/i,
   /legenda\s+adriana\s+zanotto/i,
+  // Subtitle credits with a name: "Legenda por Sônia Ruberti".
+  /[Ll]egendas?\s+(por|de)\s+\p{Lu}/u,
   /inscreva-se\s+no\s+canal/i,
   /obrigad[oa]\s+por\s+assistir/i,
   /thanks?\s+(you\s+)?for\s+watching/i,
@@ -71,4 +73,24 @@ const HALLUCINATIONS = [
 
 export function isKnownHallucination(text: string): boolean {
   return HALLUCINATIONS.some((pattern) => pattern.test(text));
+}
+
+function comparable(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/**
+ * Drops segments that only repeat one of the last two kept ones. Decoding
+ * with the previous text as context (the post-meeting pass does) can fall into
+ * a loop on trailing silence, emitting the last sentence dozens of times.
+ */
+export function dropRepeats<T extends { text: string }>(segments: T[]): T[] {
+  const kept: T[] = [];
+  for (const seg of segments) {
+    const key = comparable(seg.text);
+    if (!key) continue;
+    if (kept.slice(-2).some((prev) => comparable(prev.text) === key)) continue;
+    kept.push(seg);
+  }
+  return kept;
 }

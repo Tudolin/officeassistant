@@ -14,8 +14,11 @@
     "dev": "npm run build && electron . --dev",
     "dist": "npm run build && electron-builder --win --publish never",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/test-segmenter.js && node scripts/test-obsidian.js && node scripts/test-language-guard.js",
-    "generate:icon": "node scripts/generate-icon.js"
+    "test": "node scripts/test-segmenter.js && node scripts/test-obsidian.js && node scripts/test-language-guard.js && node scripts/test-portable.js",
+    "generate:icon": "node scripts/generate-icon.js",
+    "build:portable": "esbuild src/portable/main.ts --bundle --platform=node --target=node22 --external:electron --outfile=dist/portable/main.js && esbuild src/preload/portablePreload.ts --bundle --platform=node --target=node22 --external:electron --outfile=dist/preload/portablePreload.js && esbuild src/preload/audioCapturePreload.ts --bundle --platform=node --target=node22 --external:electron --outfile=dist/preload/audioCapturePreload.js && esbuild src/renderer/portable/app.ts --bundle --platform=browser --outfile=dist/renderer/portable/app.js && esbuild src/renderer/audio/audio-capture.ts --bundle --platform=browser --outfile=dist/renderer/audio/audio-capture.js && node scripts/copy-static.js",
+    "start:portable": "npm run build:portable && electron dist/portable/main.js",
+    "dist:portable": "npm run build:portable && electron-builder --win --config electron-builder-portable.yml --publish never"
   },
   "author": "",
   "license": "UNLICENSED",

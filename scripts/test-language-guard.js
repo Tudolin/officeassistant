@@ -51,6 +51,15 @@ check('accents are not foreign', guard.hasForeignScript('previsão, ação, voc�
 check('amara hallucination', guard.isKnownHallucination('Legendas pela comunidade Amara.org'), true);
 check('zanotto hallucination', guard.isKnownHallucination('Legenda Adriana Zanotto'), true);
 check('real speech is not hallucination', guard.isKnownHallucination('Obrigado, pode deixar.'), false);
+check('named subtitle credit', guard.isKnownHallucination('Legenda por Sônia Ruberti'), true);
+
+// A context-carrying decode looping on trailing silence (seen with large-v3-turbo).
+const loop = ['Mas devido a suas queixas, suas condições físicas foi posta em dúvida', 'Mas devido a sua queixas, suas condições físicas foi posta em dúvida'];
+const segs = ['O inverno pode ser frio.', loop[0], loop[0], loop[1], loop[0], loop[1], 'Outra frase.', 'O inverno pode ser frio.'].map((text) => ({ text }));
+const kept = guard.dropRepeats(segs).map((s) => s.text);
+check('repetition loop collapsed', kept.length, 5);
+check('a sentence said again later is kept', kept[kept.length - 1], 'O inverno pode ser frio.');
+check('empty segments dropped', guard.dropRepeats([{ text: '' }, { text: ' ... ' }]).length, 0);
 
 if (failures) {
   console.error(`\n${failures} check(s) failed`);

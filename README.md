@@ -25,6 +25,17 @@ o build leva alguns minutos. Depois de instalado, siga o
 whisper.cpp (ou deixe o assistente de configuração do próprio app cuidar
 disso no primeiro uso).
 
+## 🧳 Versão portátil (só transcrição)
+
+Para computadores onde não dá para instalar nada (ex.: máquina do trabalho):
+**[Meeting Transcriber portátil](../../releases/tag/transcriber-portable)**.
+É um ZIP (~1,1 GB, já com whisper.cpp e modelos): extraia, abra
+`Meeting Transcriber.exe`, clique em **Gravar** e depois em **Parar e salvar**.
+A reunião vira um `.md` em `Transcricoes/`, ao lado do `.exe`, revisado ao
+final pelo modelo maior. O botão **Copiar para o Claude** copia um pedido de
+resumo, decisões e próximos passos junto com a transcrição. Não usa Claude
+CLI, overlay nem Obsidian, e não grava nada fora da própria pasta.
+
 ## Recursos
 
 - **Overlay invisível ao compartilhar tela**: usa `setContentProtection`

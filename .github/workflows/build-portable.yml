@@ -1,0 +1,123 @@
+name: Build Portable Transcriber
+
+# Transcription-only build ("Meeting Transcriber") that runs from an unzipped
+# folder - no installer, no admin rights - for machines where installing
+# software is not an option. Ships whisper.cpp and both models inside the zip
+# so it also works behind corporate proxies that block GitHub/Hugging Face.
+
+on:
+  push:
+    branches:
+      - claude/meeting-assistant-desktop-ye6066
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test
+
+      - name: Build app folder
+        run: npm run dist:portable
+
+      - name: Add whisper.cpp (Windows x64, CPU) and models
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $app = 'release-portable/win-unpacked'
+          $whisper = "$app/whisper"
+          New-Item -ItemType Directory -Force "$whisper/models" | Out-Null
+
+          # Same pick as the app's setup wizard: the plain CPU build.
+          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest
+          $asset = $rel.assets | Where-Object { $_.name -match 'win' -and $_.name -match 'x64' -and $_.name -notmatch 'cuda|clblast|hip|sycl|cublas|blas' } | Select-Object -First 1
+          if (-not $asset) { throw "No Windows x64 CPU asset in whisper.cpp $($rel.tag_name)" }
+          Write-Host "whisper.cpp $($rel.tag_name): $($asset.name)"
+          Invoke-WebRequest $asset.browser_download_url -OutFile whisper.zip
+          Expand-Archive whisper.zip -DestinationPath "$whisper/bin"
+          $cli = Get-ChildItem -Recurse "$whisper/bin" -Filter whisper-cli.exe | Select-Object -First 1
+          if (-not $cli) { throw 'whisper-cli.exe missing from the whisper.cpp package' }
+          if (-not (Get-ChildItem -Recurse "$whisper/bin" -Filter whisper-server.exe)) { Write-Warning 'whisper-server.exe missing: live transcription will use the slower CLI path' }
+
+          foreach ($m in 'ggml-small.bin', 'ggml-large-v3-turbo-q5_0.bin') {
+            Invoke-WebRequest "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$m" -OutFile "$whisper/models/$m"
+            Write-Host "$m $([math]::Round((Get-Item "$whisper/models/$m").Length / 1MB)) MB"
+          }
+
+          Copy-Item resources/portable/LEIA-ME.txt $app/
+
+      - name: Smoke test - whisper-cli loads its DLLs and both models
+        shell: pwsh
+        run: |
+          $whisper = 'release-portable/win-unpacked/whisper'
+          $cli = (Get-ChildItem -Recurse "$whisper/bin" -Filter whisper-cli.exe | Select-Object -First 1).FullName
+          # 2s of 16 kHz mono silence as a WAV.
+          $samples = 32000
+          $bytes = New-Object byte[] (44 + $samples * 2)
+          [Text.Encoding]::ASCII.GetBytes('RIFF').CopyTo($bytes, 0)
+          [BitConverter]::GetBytes([int](36 + $samples * 2)).CopyTo($bytes, 4)
+          [Text.Encoding]::ASCII.GetBytes('WAVEfmt ').CopyTo($bytes, 8)
+          [BitConverter]::GetBytes([int]16).CopyTo($bytes, 16)
+          [BitConverter]::GetBytes([int16]1).CopyTo($bytes, 20)
+          [BitConverter]::GetBytes([int16]1).CopyTo($bytes, 22)
+          [BitConverter]::GetBytes([int]16000).CopyTo($bytes, 24)
+          [BitConverter]::GetBytes([int]32000).CopyTo($bytes, 28)
+          [BitConverter]::GetBytes([int16]2).CopyTo($bytes, 32)
+          [BitConverter]::GetBytes([int16]16).CopyTo($bytes, 34)
+          [Text.Encoding]::ASCII.GetBytes('data').CopyTo($bytes, 36)
+          [BitConverter]::GetBytes([int]($samples * 2)).CopyTo($bytes, 40)
+          [IO.File]::WriteAllBytes("$PWD/silence.wav", $bytes)
+          foreach ($m in 'ggml-small.bin', 'ggml-large-v3-turbo-q5_0.bin') {
+            & $cli -m "$whisper/models/$m" -f silence.wav -l pt -otxt -of smoke
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path smoke.txt)) { throw "whisper-cli failed with $m (exit $LASTEXITCODE)" }
+            Remove-Item smoke.txt
+          }
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          Rename-Item release-portable/win-unpacked 'Meeting Transcriber'
+          # -mx=1: the models are already incompressible, so spend no time on them.
+          7z a -tzip -mx=1 Meeting-Transcriber-portable-win-x64.zip "./release-portable/Meeting Transcriber"
+          Write-Host "zip: $([math]::Round((Get-Item Meeting-Transcriber-portable-win-x64.zip).Length / 1MB)) MB"
+
+      - name: Publish/update "transcriber-portable" release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: transcriber-portable
+          name: Meeting Transcriber - versão portátil (só transcrição)
+          prerelease: true
+          body: |
+            Versão **portátil**, só de transcrição: não instala nada e não precisa de
+            administrador. Gerada a partir do commit ${{ github.sha }}.
+
+            1. Baixe `Meeting-Transcriber-portable-win-x64.zip` (~1,1 GB: já inclui o
+               whisper.cpp e os modelos, então funciona mesmo atrás de proxy corporativo).
+            2. Extraia a pasta inteira e abra `Meeting Transcriber.exe`.
+            3. Gravar → Parar e salvar → o `.md` aparece em `Transcricoes`, ao lado do `.exe`.
+
+            Instruções completas no `LEIA-ME.txt` dentro da pasta. O programa não é
+            assinado digitalmente: se o SmartScreen avisar, **Mais informações >
+            Executar assim mesmo**.
+          files: Meeting-Transcriber-portable-win-x64.zip
