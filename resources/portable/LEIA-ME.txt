@@ -1,0 +1,34 @@
+MEETING TRANSCRIBER (versão portátil)
+=====================================
+
+Transcreve reuniões no próprio computador, sem instalar nada e sem enviar
+áudio para lugar nenhum. Captura o seu microfone ("Você") e o som que sai do
+computador - Teams, Meet, Zoom - ("Outros").
+
+COMO USAR
+1. Extraia o ZIP inteiro numa pasta sua (ex.: Documentos\Meeting Transcriber).
+   Não rode de dentro do ZIP.
+2. Abra "Meeting Transcriber.exe".
+   Se o Windows avisar "O Windows protegeu o computador": Mais informações >
+   Executar assim mesmo (o programa não é assinado digitalmente).
+3. Antes da reunião, em "Opções de transcrição", escolha o idioma e escreva
+   nomes, siglas e jargão que costumam aparecer (ex.: BD, OTIF, SKU, PCP).
+4. Clique em "Gravar" quando a reunião começar e em "Parar e salvar" no fim.
+5. A transcrição vira um arquivo .md na pasta "Transcricoes", ao lado do .exe.
+   Ao parar, ela é revisada automaticamente por um modelo maior (alguns
+   minutos; o arquivo já fica disponível antes disso e é atualizado no fim).
+6. "Copiar para o Claude" copia um pedido de resumo/decisões/próximos passos
+   junto com a transcrição - é só colar no chat.
+
+PASTAS
+- Transcricoes\  suas transcrições (.md)
+- data\          configurações e arquivos temporários do programa
+- whisper\       motor de transcrição (whisper.cpp) e modelos - não mexa
+
+DICAS
+- Fone de ouvido ajuda: sem ele, o microfone também capta o som da reunião e
+  a fala dos outros pode aparecer duplicada como "Você".
+- Se nada for transcrito, confira em Configurações do Windows > Privacidade >
+  Microfone se "Permitir que aplicativos da área de trabalho acessem o
+  microfone" está ligado.
+- Para apagar tudo, basta apagar a pasta. Nada fica instalado no Windows.

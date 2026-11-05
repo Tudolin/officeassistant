@@ -5,6 +5,7 @@ import path from 'path';
 import { getSettings } from '../config';
 import { buildWhisperPrompt } from './meetingContext';
 import { cleanTranscript } from './audioPipeline';
+import { dropRepeats } from './languageGuard';
 import { lineAudioPath, persistSession, sessionAudioDir } from './sessionStore';
 import { pcm16ToWav } from './wav';
 import type { MeetingSession, SpeakerTag, TranscriptLine } from '../../shared/types';
@@ -108,8 +109,11 @@ async function refineSpeaker(session: MeetingSession, speaker: SpeakerTag, lines
   // Each refined segment belongs to the chunk its midpoint falls in. A chunk
   // can receive several segments (or none, when whisper folded its words into
   // a neighbour's segment).
+  // Cleaned per segment, before joining: a hallucinated segment ("Legenda por
+  // ...") must cost only itself, not blank out the real speech it is glued to.
+  const usable = dropRepeats(segments.map((s) => ({ ...s, text: cleanTranscript(s.text) })));
   const texts = new Map<TranscriptLine, string[]>();
-  for (const seg of segments) {
+  for (const seg of usable) {
     const mid = (seg.fromMs + seg.toMs) / 2;
     const owner = placed.find((p) => mid < p.endMs + GAP_MS) ?? placed[placed.length - 1];
     texts.set(owner.line, [...(texts.get(owner.line) ?? []), seg.text]);
@@ -117,7 +121,7 @@ async function refineSpeaker(session: MeetingSession, speaker: SpeakerTag, lines
 
   let changed = 0;
   for (const p of placed) {
-    const refined = cleanTranscript((texts.get(p.line) ?? []).join(' ').replace(/\s+/g, ' '));
+    const refined = (texts.get(p.line) ?? []).join(' ').replace(/\s+/g, ' ').trim();
     if (refined) {
       if (refined !== p.line.text) {
         p.line.text = refined;

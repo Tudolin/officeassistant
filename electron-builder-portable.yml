@@ -1,0 +1,23 @@
+# "Meeting Transcriber": transcription-only build that runs from an unzipped
+# folder, no installer. CI zips release-portable/win-unpacked together with a
+# whisper/ folder (whisper.cpp binaries + models) - see build-portable.yml.
+appId: com.meetingcopilot.transcriber
+productName: Meeting Transcriber
+directories:
+  output: release-portable
+extraMetadata:
+  name: meeting-transcriber
+  main: dist/portable/main.js
+files:
+  - dist/portable/**/*
+  - dist/preload/portablePreload.js
+  - dist/preload/audioCapturePreload.js
+  - dist/renderer/audio/**/*
+  - dist/renderer/portable/**/*
+  - package.json
+win:
+  target:
+    - target: dir
+      arch:
+        - x64
+asar: true
