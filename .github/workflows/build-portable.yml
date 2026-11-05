@@ -39,7 +39,7 @@ jobs:
       - name: Build app folder
         run: npm run dist:portable
 
-      - name: Add whisper.cpp (Windows x64, CPU) and models
+      - name: Build whisper.cpp (Windows x64, CPU) and add the models
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,21 +49,34 @@ jobs:
           $whisper = "$app/whisper"
           New-Item -ItemType Directory -Force "$whisper/models" | Out-Null
 
-          # Same pick as the app's setup wizard: the plain 64-bit CPU build,
-          # published as whisper-bin-x64.zip (no "win" in the name).
+          # Built from source instead of taken from the release page: whisper.cpp
+          # v1.9.5 shipped with no binaries at all. Static libraries + static C++
+          # runtime + no OpenMP give two self-contained .exe files - nothing to
+          # install, not even the VC++ redistributable a locked-down PC may lack.
+          # AVX2/FMA/F16C is the baseline (any x64 PC from ~2013 on), instead of
+          # GGML_NATIVE, which would tune for the CI machine's CPU.
           $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest
-          Write-Host "assets: $($rel.assets.name -join ', ')"
-          $asset = ($rel.assets | Where-Object { $_.name -eq 'whisper-bin-x64.zip' } | Select-Object -First 1)
-          if (-not $asset) {
-            $asset = $rel.assets | Where-Object { $_.name -match 'x64' -and $_.name -match '\.zip$' -and $_.name -notmatch 'cuda|clblast|hip|sycl|cublas|blas|vulkan|linux|mac|ios|xcframework' } | Select-Object -First 1
+          $tag = $rel.tag_name
+          Write-Host "building whisper.cpp $tag"
+          git clone --depth 1 --branch $tag https://github.com/ggml-org/whisper.cpp whisper-src
+          cmake -S whisper-src -B whisper-build `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_SHARED_LIBS=OFF `
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DGGML_OPENMP=OFF `
+            -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON `
+            -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_BUILD_TESTS=OFF -DWHISPER_SDL2=OFF
+          if ($LASTEXITCODE -ne 0) { throw 'cmake configure failed' }
+          cmake --build whisper-build --config Release -j 4 --target whisper-cli whisper-server
+          if ($LASTEXITCODE -ne 0) { throw 'cmake build failed' }
+          New-Item -ItemType Directory -Force "$whisper/bin" | Out-Null
+          foreach ($exe in 'whisper-cli.exe', 'whisper-server.exe') {
+            $built = Get-ChildItem -Recurse whisper-build -Filter $exe | Select-Object -First 1
+            if (-not $built) { throw "$exe was not built" }
+            Copy-Item $built.FullName "$whisper/bin/"
           }
-          if (-not $asset) { throw "No Windows x64 CPU asset in whisper.cpp $($rel.tag_name)" }
-          Write-Host "whisper.cpp $($rel.tag_name): $($asset.name)"
-          Invoke-WebRequest $asset.browser_download_url -OutFile whisper.zip
-          Expand-Archive whisper.zip -DestinationPath "$whisper/bin"
-          $cli = Get-ChildItem -Recurse "$whisper/bin" -Filter whisper-cli.exe | Select-Object -First 1
-          if (-not $cli) { throw 'whisper-cli.exe missing from the whisper.cpp package' }
-          if (-not (Get-ChildItem -Recurse "$whisper/bin" -Filter whisper-server.exe)) { Write-Warning 'whisper-server.exe missing: live transcription will use the slower CLI path' }
+          Get-ChildItem "$whisper/bin" | ForEach-Object { Write-Host "$($_.Name) $([math]::Round($_.Length / 1MB, 1)) MB" }
 
           foreach ($m in 'ggml-small.bin', 'ggml-large-v3-turbo-q5_0.bin') {
             Invoke-WebRequest "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$m" -OutFile "$whisper/models/$m"
@@ -72,11 +85,11 @@ jobs:
 
           Copy-Item resources/portable/LEIA-ME.txt $app/
 
-      - name: Smoke test - whisper-cli loads its DLLs and both models
+      - name: Smoke test - the shipped whisper-cli.exe runs with both models
         shell: pwsh
         run: |
           $whisper = 'release-portable/win-unpacked/whisper'
-          $cli = (Get-ChildItem -Recurse "$whisper/bin" -Filter whisper-cli.exe | Select-Object -First 1).FullName
+          $cli = (Resolve-Path "$whisper/bin/whisper-cli.exe").Path
           # 2s of 16 kHz mono silence as a WAV.
           $samples = 32000
           $bytes = New-Object byte[] (44 + $samples * 2)
