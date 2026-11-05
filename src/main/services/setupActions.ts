@@ -96,9 +96,14 @@ export async function downloadWhisperBinary(onProgress: ProgressCallback): Promi
   const release = await fetchJson(GITHUB_LATEST_RELEASE_URL);
   const assets: Array<{ name: string; browser_download_url: string }> = release.assets ?? [];
 
+  // The 64-bit CPU build is published as "whisper-bin-x64.zip" - no "win" in
+  // the name - so matching on /win/ used to fall through to the 32-bit
+  // whisper-bin-Win32.zip.
+  const gpu = /cuda|clblast|hip|sycl|cublas|blas|vulkan/i;
   const asset =
-    assets.find((a) => /win/i.test(a.name) && /x64/i.test(a.name) && !/cuda|clblast|hip|sycl|cublas/i.test(a.name)) ??
-    assets.find((a) => /win/i.test(a.name) && !/cuda|clblast|hip|sycl|cublas/i.test(a.name));
+    assets.find((a) => a.name.toLowerCase() === 'whisper-bin-x64.zip') ??
+    assets.find((a) => /x64/i.test(a.name) && /\.zip$/i.test(a.name) && !gpu.test(a.name) && !/linux|mac|ios|xcframework/i.test(a.name)) ??
+    assets.find((a) => /win/i.test(a.name) && !gpu.test(a.name));
 
   if (!asset) {
     throw new Error(

@@ -49,9 +49,14 @@ jobs:
           $whisper = "$app/whisper"
           New-Item -ItemType Directory -Force "$whisper/models" | Out-Null
 
-          # Same pick as the app's setup wizard: the plain CPU build.
+          # Same pick as the app's setup wizard: the plain 64-bit CPU build,
+          # published as whisper-bin-x64.zip (no "win" in the name).
           $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest
-          $asset = $rel.assets | Where-Object { $_.name -match 'win' -and $_.name -match 'x64' -and $_.name -notmatch 'cuda|clblast|hip|sycl|cublas|blas' } | Select-Object -First 1
+          Write-Host "assets: $($rel.assets.name -join ', ')"
+          $asset = ($rel.assets | Where-Object { $_.name -eq 'whisper-bin-x64.zip' } | Select-Object -First 1)
+          if (-not $asset) {
+            $asset = $rel.assets | Where-Object { $_.name -match 'x64' -and $_.name -match '\.zip$' -and $_.name -notmatch 'cuda|clblast|hip|sycl|cublas|blas|vulkan|linux|mac|ios|xcframework' } | Select-Object -First 1
+          }
           if (-not $asset) { throw "No Windows x64 CPU asset in whisper.cpp $($rel.tag_name)" }
           Write-Host "whisper.cpp $($rel.tag_name): $($asset.name)"
           Invoke-WebRequest $asset.browser_download_url -OutFile whisper.zip
