@@ -19,8 +19,9 @@ checa automaticamente Claude CLI, login e whisper.cpp, com botões para:
 - Instalar o Claude Code CLI via `npm install -g` (se você já tiver Node/npm).
 - Abrir um terminal para você fazer `claude /login` (o fluxo OAuth abre no
   navegador; o app não pode automatizar isso por você).
-- Baixar automaticamente um binário whisper.cpp (Windows x64, CPU) da última
-  release no GitHub e um modelo `ggml-small.bin` do Hugging Face, já
+- Baixar automaticamente um binário whisper.cpp (Windows x64, CPU) da
+  release mais recente no GitHub que tenha um e um modelo `ggml-small.bin`
+  do Hugging Face, já
   configurando os caminhos nas Configurações.
 
 Você pode reabrir essa tela a qualquer momento em **Configurações
@@ -187,6 +188,6 @@ compartilhamento (Teams, Meet, Zoom, gravação de tela, etc.) — ela continua
   preciso e mais rápido que o automático.
 - Os modelos `tiny` e `base` erram muito em português; use no mínimo o
   `small` (ou o `large-v3-turbo`, bem mais preciso, se a CPU aguentar).
-- O download automático do whisper.cpp depende do formato dos assets da
-  última release no GitHub e da URL de modelos do Hugging Face continuarem
+- O download automático do whisper.cpp depende do nome dos assets nas
+  releases recentes no GitHub e da URL de modelos do Hugging Face continuarem
   no mesmo padrão; se falhar, use a instalação manual (seção 4).

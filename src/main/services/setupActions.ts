@@ -5,12 +5,13 @@ import os from 'os';
 import { app } from 'electron';
 import AdmZip from 'adm-zip';
 import { getSettings, setSettings } from '../config';
+import { pickWindowsCpuAsset } from './whisperRelease';
 import type { WhisperModelName } from '../../shared/types';
 
 export type ProgressCallback = (item: 'whisper-binary' | 'whisper-model', received: number, total: number) => void;
 export type LogCallback = (line: string) => void;
 
-const GITHUB_LATEST_RELEASE_URL = 'https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest';
+const GITHUB_RELEASES_URL = 'https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=50';
 const HUGGINGFACE_MODEL_BASE = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main';
 
 async function fetchJson(url: string): Promise<any> {
@@ -93,21 +94,10 @@ export function openClaudeLoginTerminal(): void {
 
 /** Downloads a prebuilt Windows x64 whisper.cpp CPU binary and points settings at it. */
 export async function downloadWhisperBinary(onProgress: ProgressCallback): Promise<string> {
-  const release = await fetchJson(GITHUB_LATEST_RELEASE_URL);
-  const assets: Array<{ name: string; browser_download_url: string }> = release.assets ?? [];
-
-  // The 64-bit CPU build is published as "whisper-bin-x64.zip" - no "win" in
-  // the name - so matching on /win/ used to fall through to the 32-bit
-  // whisper-bin-Win32.zip.
-  const gpu = /cuda|clblast|hip|sycl|cublas|blas|vulkan/i;
-  const asset =
-    assets.find((a) => a.name.toLowerCase() === 'whisper-bin-x64.zip') ??
-    assets.find((a) => /x64/i.test(a.name) && /\.zip$/i.test(a.name) && !gpu.test(a.name) && !/linux|mac|ios|xcframework/i.test(a.name)) ??
-    assets.find((a) => /win/i.test(a.name) && !gpu.test(a.name));
-
+  const asset = pickWindowsCpuAsset(await fetchJson(GITHUB_RELEASES_URL));
   if (!asset) {
     throw new Error(
-      'Não encontrei um pacote Windows x64 (CPU) na última release do whisper.cpp. Baixe manualmente e configure o caminho.'
+      'Não encontrei um pacote Windows x64 (CPU) nas releases recentes do whisper.cpp. Baixe manualmente e configure o caminho.'
     );
   }
 
